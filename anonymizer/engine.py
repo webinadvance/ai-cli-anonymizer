@@ -1,0 +1,447 @@
+"""Finds values, swaps them for stable placeholders, and swaps them back."""
+from __future__ import annotations
+
+import bisect
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import tempfile
+import threading
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import rules, privacy
+from .policy import LABELS, PLACEHOLDER, as_read, filter_spans, handle_of, is_weak, name_forms, spaced, standalone_tags
+from .spans import Span, merge
+
+STATE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "cli-anonymizer"
+
+
+def detector_version():
+    # Fingerprint code and installed model metadata without rereading gigabytes of weights.
+    root = Path(__file__).resolve().parent
+    version = hashlib.sha256((root / "detectors.py").read_bytes())
+    for name in ("rizzo", "gliner"):
+        for p in sorted((root.parent / "models" / name).rglob("*")):
+            if ".cache" not in p.parts and p.is_file():
+                stat = p.stat()
+                version.update(str((p.relative_to(root.parent), stat.st_size, stat.st_mtime_ns)).encode())
+    return version.hexdigest()
+
+
+def load_key(folder: Path) -> bytes:
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / "key"
+    if not path.exists():
+        fd, part = tempfile.mkstemp(prefix="key-", dir=folder)  # readable only by the user
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_bytes(32))
+        try:
+            os.link(part, path)  # complete at once, and the first of two sessions wins
+        except FileExistsError:
+            pass
+        finally:
+            os.unlink(part)
+    key = path.read_bytes()
+    if len(key) != 32:
+        raise SystemExit(f"[anon] {path} is damaged; restore the original key to read saved choices")
+    return key
+
+
+class SpanCache:
+    """Remembers where models found something, across sessions. Holds keyed hashes and positions, never text."""
+    KEEP = 100_000  # newest entries, a few tens of megabytes
+
+    def __init__(self, path: Path, key: bytes):
+        self.key = key
+        self.version = detector_version()
+        old = os.umask(0o077)
+        try:
+            self.db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("CREATE TABLE IF NOT EXISTS spans (id BLOB PRIMARY KEY, found TEXT NOT NULL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS version (id TEXT PRIMARY KEY)")
+            with self.db:
+                if not self.db.execute("SELECT 1 FROM version WHERE id=?", (self.version,)).fetchone():
+                    self.db.execute("DELETE FROM spans")
+                    self.db.execute("DELETE FROM version")
+                    self.db.execute("INSERT INTO version VALUES (?)", (self.version,))
+                self.db.execute("DELETE FROM spans WHERE rowid <= (SELECT max(rowid) FROM spans) - ?", (self.KEEP,))
+        finally:
+            os.umask(old)
+
+    def _id(self, text: str) -> bytes:
+        return hmac.new(self.key, f"{self.version}\0{text}".encode("utf-8", "surrogatepass"), hashlib.sha256).digest()
+
+    def get(self, text: str) -> list[Span] | None:
+        row = self.db.execute("SELECT found FROM spans WHERE id=?", (self._id(text),)).fetchone()
+        return [Span(*x) for x in json.loads(row[0])] if row else None
+
+    def put(self, text: str, spans: list[Span]) -> None:
+        found = json.dumps([[s.start, s.end, s.label, s.source, s.score] for s in spans])
+        self.db.execute("INSERT OR REPLACE INTO spans VALUES (?,?)", (self._id(text), found))
+        self.db.commit()
+
+
+def chunks(text: str) -> list[tuple[int, str]]:
+    """Cut after lines picked by their own content, so that a change in one place leaves the
+    other parts, and their cached results, as they were."""
+    out, start, pos = [], 0, 0
+    for line in text.splitlines(keepends=True):
+        if pos > start and pos + len(line) - start > 2500:
+            out.append((start, text[start:pos]))
+            start = pos
+        pos += len(line)
+        while pos - start > 2500:  # one very long line: repeat its last words, or a name could be split
+            cut = text.rfind(" ", start + 1200, start + 2500)
+            end = cut + 1 if cut >= 0 else start + 2500
+            out.append((start, text[start:end]))
+            start = end - 150
+        if pos - start >= 600 and hashlib.md5(line.encode("utf-8", "surrogatepass")).digest()[0] % 4 == 0:
+            out.append((start, text[start:pos]))
+            start = pos
+    if pos > start:
+        out.append((start, text[start:pos]))
+    return out
+
+
+def _apart(spans: list[Span], taken: list[tuple[int, int]]) -> list[Span]:
+    """The spans that touch none of the taken ranges (which do not overlap each other)."""
+    taken = sorted(taken)
+    starts = [a for a, _ in taken]
+    out = []
+    for s in spans:
+        i = bisect.bisect_left(starts, s.end) - 1
+        if i < 0 or taken[i][1] <= s.start:
+            out.append(s)
+    return out
+
+
+def _cut(s: Span, holes: list[tuple[int, int]]) -> list[Span]:
+    """What is left of a span around the holes (sorted)."""
+    parts, pos = [], s.start
+    for a, b in holes[max(0, bisect.bisect_left(holes, (s.start, 0)) - 1):]:
+        if a >= s.end:
+            break
+        if b > s.start:
+            if a > pos:
+                parts.append(Span(pos, a, s.label, s.source, s.score))
+            pos = max(pos, b)
+    if pos < s.end:
+        parts.append(Span(pos, s.end, s.label, s.source, s.score))
+    return parts
+
+
+def expanded_choices(values: dict[str, str]) -> dict[str, str]:
+    """Derive aliases at load time so old choices work and deleting a choice removes its aliases."""
+    expanded = dict(values)
+    for value, label in values.items():
+        if label in ("PERSON", "FULLNAME", "FILE NAME"):
+            suffix = re.fullmatch(r"([^\W\d_]{3,})[_-](?:p\d+|(?:19|20)\d{2})", value, re.I)
+            if suffix:
+                expanded.setdefault(suffix[1], "PERSON")
+        words = value.split()
+        if len(words) < 2:
+            continue
+        last = words[-1]
+        if label in ("PERSON", "FULLNAME") and re.fullmatch(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", last) and len(last) >= 3:
+            expanded.setdefault(last, "PERSON")
+    return expanded
+
+
+class Engine:
+    def __init__(self, detectors, key: bytes, cache: SpanCache | None = None):
+        self.detectors, self.key, self.cache = detectors, key, cache
+        self.strict = False
+        self.scan_lock = threading.Lock()    # one scan at a time; replies never wait for it
+        self.lock = threading.RLock()        # guards the tables below, held only briefly
+        self.pool = ThreadPoolExecutor(max(1, len(detectors)))
+        self.by_value: dict[str, str] = {}   # real value -> placeholder
+        self.by_tag: dict[str, str] = {}     # placeholder -> real value
+        self.secrets: set[str] = set()       # values seen as a secret anywhere, whatever their label says
+        self.strong: set[str] = set()        # values replaced wherever they appear
+        self.chosen: dict[str, str] = {}     # values the user picked, in any capitals -> label
+        self.ask = None                      # ask(engine, new prompts and tool results) -> values to hide, before anything is sent
+        self.approve = None                  # approve(call) -> may computer use type real values there?
+        self.int_args: set[tuple[str, tuple]] = set()  # (tool, path of the parameter) declared as a whole number
+        self.typed: dict[str, str] = {}      # values it may have typed -> label: near misses on screen are hidden too
+        self.near: dict[str, tuple] = {}     # tool result -> (values looked for, the same text without near misses)
+        self.document_scans: set[str] = set()
+        self.asked: set[str] = set()         # texts that question was about
+        self.handles: set[str] = set()       # names from email addresses, hidden after / or @, or before /
+        self._strong_rx: re.Pattern | None = None
+        self._verify_gen = 0
+        self.scans: dict[str, tuple[bool, list[Span]]] = {}  # text -> (models used, findings)
+        self.sent: dict[str, str] = {}       # text as the CLI has it -> text as the provider got it
+        self.replies: dict[str, str] = {}    # the same for text the provider wrote: replayed exactly
+        self.tool_inputs: dict[str, object] = {}
+        self.gmail_enabled = False
+        self.gmail_queries: set[str] = set()  # contact tags from direct prompts only
+        self.given_by: dict[str, set[str]] = {}  # MCP server -> placeholders of values it gave us itself
+        self.scanned_chars = 0
+        self._recent_models = {}
+
+    # -- real -> placeholder ------------------------------------------------
+    def _tag(self, label: str, value: str) -> str:
+        if label == "SECRET" and value and value not in self.secrets:
+            self.secrets.add(value)
+            self._strong_rx = None
+            self._verify_gen += 1
+            self._forget(value)
+        if value not in self.by_value:
+            digest = hmac.new(self.key, value.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
+            for i in range(0, 56, 8):
+                tag = f"{label if label in LABELS else 'ID'}_{digest[i:i + 8]}"
+                if tag not in self.by_tag:
+                    break
+            else:
+                raise RuntimeError("no free placeholder")
+            self.by_value[value], self.by_tag[tag] = tag, value
+        return self.by_value[value]
+
+    def hide_always(self, values: dict[str, str]) -> None:
+        """Values the user picked in `anon scan`: hidden from the first request, whatever the models say."""
+        values = expanded_choices(values)
+        for word, label in list(values.items()):
+            for form in ("NFKC", "NFD"):
+                values.setdefault(unicodedata.normalize(form, word), label)
+        with self.lock:
+            added = []
+            for value, label in values.items():
+                if not value or not value.strip():
+                    continue
+                is_new = value.casefold() not in self.chosen
+                # Network commands may get user names back, but nothing the user picked.
+                label = label if label in LABELS and label != "USERNAME" else "ID"
+                self._tag(label, value)
+                self.chosen[value.casefold()] = label
+                if is_new:
+                    added.append(value)
+                self._promote(value)
+            if added:
+                self._strong_rx = None
+                self._verify_gen += 1
+                rx = re.compile("|".join(self._pattern(v) for v in added))
+                for cache in (self.sent, self.replies, self.tool_inputs):
+                    for key in [k for k in cache if rx.search(k)]:
+                        del cache[key]
+
+    def _pattern(self, value: str) -> str:
+        if not value:
+            return r"(?!)"
+        forms = self._is_name(value) and name_forms(value)
+        if value.casefold() not in self.chosen:
+            # Long secrets also match inside longer words, such as KEY_backup.
+            if value in self.secrets and len(value) >= 8:
+                return re.escape(value)
+            return rf"(?<![^\W_])(?:{forms or re.escape(value)})(?![^\W_])"
+        # What the user picked is also found next to digits and in ProfRossi2024.pdf, but not inside another word.
+        words = "(?i:" + r"\s+".join(re.escape(w) for w in value.split()) + ")" + (f"|{forms}" if forms else "")
+        before = r"(?<!\d)" if value[0].isdigit() else r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
+        after = r"(?!\d)" if value[-1].isdigit() else r"(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ]))"
+        return rf"{before}(?:{words}){after}"
+
+    def _absorb(self, spans: list[Span], picked: list[Span]) -> list[Span]:
+        """Widen what the user picked over any finding it touches, so that no part of it stays visible."""
+        for p in picked:
+            touching = [s for s in spans if s.label != "SECRET" and s.start < p.end and p.start < s.end]
+            whole = Span(min([p.start, *(s.start for s in touching)]), max([p.end, *(s.end for s in touching)]), p.label, "known")
+            secrets_ = sorted((s.start, s.end) for s in spans if s.label == "SECRET")
+            spans = [s for s in spans if s not in touching] + _cut(whole, secrets_)
+        return spans
+
+    def _promote(self, value: str) -> None:
+        """From now on hide this value everywhere, also in texts already checked."""
+        if value and value not in self.strong:
+            self.strong.add(value)
+            self._strong_rx = None
+            self._forget(value)
+
+    def _is_name(self, value: str) -> bool:
+        return self.by_value.get(value, "").startswith("PERSON_")
+
+    def _forget(self, value: str) -> None:
+        forms = self._is_name(value) and name_forms(value)
+        for cache in (self.sent, self.replies, self.tool_inputs):
+            for text in [t for t in cache if value in t or forms and re.search(forms, t)]:
+                del cache[text]
+
+    def _models(self, text: str) -> list[Span]:
+        # Interactive review asks for the same detections as the masking pass.
+        if text in self._recent_models:
+            return self._recent_models[text]
+        out = []
+        for at, part in chunks(spaced(as_read(text))):
+            if not any(c.isalnum() for c in part):
+                continue
+            found = self.cache.get(part) if self.cache else None
+            if found is None:
+                self.scanned_chars += len(part)
+                jobs = [self.pool.submit(d.detect, part) for d in self.detectors]
+                found = [s for job in jobs for s in job.result()]
+                if self.cache:
+                    self.cache.put(part, found)
+            out += [Span(s.start + at, s.end + at, s.label, s.source, s.score) for s in found]
+        if len(text) <= 32768:
+            if len(self._recent_models) >= 64:
+                self._recent_models.pop(next(iter(self._recent_models)))
+            self._recent_models[text] = out
+        return out
+
+    def anonymize_many(self, items: list[tuple[str, bool]], secrets_: list[str] = (), documents=frozenset()) -> list[str]:
+        """items: (text, use_models). Every new text is scanned before any is rewritten,
+        so a value found in one of them is hidden in all. secrets_: values known to be secret. documents: texts the user may be asked about."""
+        with self.scan_lock:
+            fresh: dict[str, tuple[bool, list[Span]]] = {}
+            secrets_ = list(secrets_)
+            want: dict[str, bool] = {}
+            for text, models in items:
+                if text.strip() and (text not in self.replies or text in documents):
+                    want[text] = want.get(text, False) or models
+            for text, models in want.items():
+                if text not in self.scans or models and not self.scans[text][0] or (self.strict and text in documents and text not in self.document_scans):
+                    found_by_models = self._models(text) if models else []
+                    with self.lock:
+                        known = set(self.by_tag)
+                    by_rules = rules.detect(text)
+                    spans = filter_spans(text, by_rules, found_by_models, known)
+                    if self.strict and text in documents:
+                        spans.extend(privacy.strict_spans(text, found_by_models))
+                    # Noted before merging, where a wider finding could take over the label.
+                    secrets_ += [text[s.start:s.end] for s in spans if s.label == "SECRET"]
+                    secrets_ += [v for s in by_rules if s.label == "SECRET" and (v := text[s.start:s.end]) in known]
+                    fresh[text] = (models, merge(text, spans))
+            first_docs = [t for t in want if t in documents and (t in fresh or t not in self.document_scans)]
+            inferred = {name: "PERSON" for t in first_docs
+                        for name in privacy.surnames(t, (fresh.get(t) or self.scans[t])[1])}
+            if self.strict:
+                for t in first_docs:
+                    for span in (fresh.get(t) or self.scans[t])[1]:
+                        if span.label == "PERSON":
+                            for word in re.findall(r"[^\W\d_]{3,}", t[span.start:span.end]):
+                                if word.casefold() not in ("dott", "ssa", "prof", "avv"):
+                                    inferred[word] = "PERSON"
+            if inferred:
+                self.hide_always(inferred)
+            if self.ask and (new := [t for t in want if t in documents and t not in self.asked]):
+                self.hide_always(self.ask(self, new))
+                self.asked.update(new)
+            with self.lock:
+                self.scans.update(fresh)
+                self.document_scans.update(first_docs)
+                for value in secrets_:
+                    value = self.by_tag.get(value, value)
+                    self._tag("SECRET", value)
+                    self._promote(value)
+                for text, (_, spans) in fresh.items():
+                    self.sent.pop(text, None)
+                    for s in spans:
+                        value = text[s.start:s.end]
+                        self._tag(s.label, value)
+                        handle = handle_of(value) if s.label == "EMAIL" else None
+                        if handle and handle not in self.handles:
+                            self.handles.add(handle)
+                            self._strong_rx = None
+                            self._forget(handle)
+                        if not is_weak(s, value) and len(value) >= 3:
+                            self._promote(value)
+                for text in want:
+                    if text not in self.sent:
+                        self.sent[text] = self._replace(text, self.scans[text][1])
+                for text, _ in items:  # a reply holding a value learned after it was written
+                    if text in self.replies and text not in documents and privacy.leaks(self, self.replies[text]):
+                        del self.replies[text]
+                for text, _ in items:
+                    if text.strip() and text not in self.replies and text not in self.sent:
+                        self.sent[text] = self._replace(text, self.scans.get(text, (False, []))[1])
+                result = [self.sent.get(text, text) if text in documents else self.replies.get(text) or self.sent.get(text, text) for text, _ in items]
+                # Drop derived data together. Keep the session-wide placeholder mapping.
+                if len(self.scans) > 2048:
+                    stale = [t for t in self.scans if t not in want]
+                else:
+                    stale = []
+                for old in stale[:len(self.scans) - 2048]:
+                    del self.scans[old]
+                    self.document_scans.discard(old)
+                    self.asked.discard(old)
+                    self.sent.pop(old, None)
+                for cache in (self.replies, self.tool_inputs):
+                    if len(cache) > 2048:
+                        for key in list(cache)[:-2048]:
+                            del cache[key]
+                return result
+
+    def _replace(self, text: str, spans: list[Span]) -> str:
+        if self.strong and self._strong_rx is None:
+            words = sorted(self.strong, key=len, reverse=True)
+            chosen_groups, other = {}, []
+            for w in words:
+                if w.casefold() in self.chosen and not self._is_name(w) and not any(c.isspace() for c in w) and w.isascii():
+                    before = r"(?<!\d)" if w[0].isdigit() else r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
+                    after = r"(?!\d)" if w[-1].isdigit() else r"(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ]))"
+                    chosen_groups.setdefault((before, after), []).append(w.lower())
+                else:
+                    other.append(self._pattern(w))
+            branches = other + [f"{b}(?i:{privacy.trie_regex(vals)}){a}" for (b, a), vals in chosen_groups.items()]
+            if self.handles:
+                htrie = privacy.trie_regex(sorted(self.handles, key=len, reverse=True))
+                branches.append(rf"(?<=[/@])(?:{htrie})(?![\w-])|(?<![\w-])(?:{htrie})(?=/)")
+            self._strong_rx = re.compile("|".join(branches))
+        if self.strong:
+            tags = standalone_tags(text, self.by_tag)
+            known = [Span(m.start(), m.end(), "SECRET" if m[0] in self.secrets else (self.chosen.get(" ".join(m[0].split()).casefold()) or ("USERNAME" if m[0] in self.handles else "PERSON" if name_forms(m[0].title()) else "ID")), "known") for m in self._strong_rx.finditer(text)]
+            # A known secret beats any wider finding, which could otherwise be restored where secrets may not.
+            known_secrets = _apart([s for s in known if text[s.start:s.end] in self.secrets], tags)
+            holes = [(s.start, s.end) for s in known_secrets]
+            spans = [p for s in spans for p in _cut(s, holes)] + known_secrets
+            picked = [s for s in _apart(known, tags) if " ".join(text[s.start:s.end].split()).casefold() in self.chosen]
+            spans = self._absorb(spans, picked)
+            spans += _apart(known, tags + [(s.start, s.end) for s in spans])
+        parts, pos = [], 0
+        for s in sorted(spans, key=lambda s: s.start):
+            parts += [text[pos:s.start], self._tag(s.label, text[s.start:s.end])]
+            pos = s.end
+        return "".join(parts) + text[pos:]
+
+    def holds_secret(self, value: str) -> bool:
+        """A PIN of a few digits may be part of any longer number by chance."""
+        return value in self.secrets or any(
+            s in value and (len(s) >= 6 or re.search(rf"(?<![^\W_])(?<!\d ){re.escape(s)}(?![^\W_]| \d)", value)) for s in self.secrets)
+
+    # -- placeholder -> real ------------------------------------------------
+    def restore(self, text: str, labels=frozenset(LABELS), quote=None, also=frozenset(), secrets_too=False) -> str:
+        """also: placeholders allowed whatever their label. quote(text, position, value) adapts a value to where it lands, such as a shell string."""
+        def one(m: re.Match) -> str:
+            tag = m[0]
+            value = self.by_tag.get(tag)
+            if value is None or tag.rsplit("_", 1)[0] not in labels and tag not in also:
+                return tag
+            if tag.startswith("USERNAME_") and "PERSON" not in labels and tag not in also and any(c in value.casefold() for c in self.chosen):
+                return tag
+            if "SECRET" not in labels and not (secrets_too and tag in also) and self.holds_secret(value):
+                return tag
+            self._promote(value)  # the CLI will send this text back: it must be hidden again
+            put = quote(text, m.start(), value) if quote else value
+            return tag if put is None else put
+
+        with self.lock:
+            return PLACEHOLDER.sub(one, text)
+
+    def remember_reply(self, shown: str, original: str) -> None:
+        if privacy.has_structured(original):
+            return
+        with self.lock:
+            self.replies[shown] = original
+
+    def stats(self) -> dict[str, int]:
+        with self.lock:
+            out: dict[str, int] = {}
+            for tag in self.by_tag:
+                label = tag.rsplit("_", 1)[0]
+                out[label] = out.get(label, 0) + 1
+            return out

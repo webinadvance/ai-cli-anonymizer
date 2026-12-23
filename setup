@@ -1,0 +1,69 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$(readlink -f "$0")")"
+case ${1:-} in
+  --yes) auto=1 ;;
+  '') auto=0 ;;
+  *) echo "Usage: ./setup [--yes]"; exit 2 ;;
+esac
+
+ask() {
+    if [ "$auto" = 1 ]; then return 0; fi
+    printf '%s [Y/n] ' "$1"
+    read -r answer || exit 1
+    case "$answer" in ''|y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+echo "CLI Anonymizer · Linux setup"
+if ! command -v uv >/dev/null; then
+    echo "Install uv first from https://docs.astral.sh/uv/getting-started/installation/"
+    exit 1
+fi
+missing=""
+for tool in tesseract pdfinfo pdftotext pdfimages pdftoppm less; do
+    command -v "$tool" >/dev/null || missing="$missing $tool"
+done
+if [ -n "$missing" ]; then
+    echo "Missing tools for document handling or review:$missing"
+    echo "  Debian, Ubuntu: sudo apt install poppler-utils tesseract-ocr less"
+    echo "  Fedora:         sudo dnf install poppler-utils tesseract less"
+    echo "  Arch:           sudo pacman -S poppler tesseract less"
+fi
+terminal=""
+for tool in kitty alacritty foot xterm; do
+    if command -v "$tool" >/dev/null; then terminal="$tool"; break; fi
+done
+if [ -z "$terminal" ]; then
+    echo "Interactive review needs kitty, alacritty, foot or xterm. Install one, for example the xterm package."
+fi
+client=claude
+if ! command -v claude >/dev/null; then
+    if command -v agy >/dev/null; then client=agy
+    else echo "Install and sign in to Claude Code or agy before starting a session."; fi
+fi
+ask "Install the local Python environment and verify or download ~1.9 GB of models?" || exit 0
+uv sync --locked --python 3.12
+.venv/bin/python setup_models.py
+./anon --help >/dev/null
+
+bin="$HOME/.local/bin"
+link="$bin/anon"
+cmd=./anon
+if [ ! -e "$link" ] && [ ! -L "$link" ] && ask "Link anon into ~/.local/bin?"; then
+    mkdir -p "$bin"
+    ln -s "$PWD/anon" "$link"
+fi
+if [ -e "$link" ] || [ -L "$link" ]; then
+    if [ "$(readlink -f "$link")" != "$PWD/anon" ]; then
+        echo "Kept your existing $link. Use ./anon for this checkout."
+    elif [ "$(command -v anon || true)" = "$link" ]; then
+        cmd=anon
+    else
+        echo "Add $bin to PATH to use anon from other directories."
+    fi
+fi
+review=""
+[ -z "$terminal" ] || review=" --anon"
+echo "Ready. Try $cmd $client$review"
+echo "To watch, run $cmd watch in one terminal and $cmd $client$review --anon-log in another."
+echo "Logging saves plaintext request and reply data. Use synthetic data first."

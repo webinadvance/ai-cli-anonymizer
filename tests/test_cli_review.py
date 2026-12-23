@@ -1,0 +1,28 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from anonymizer import agy, cli, proxy, scan
+from anonymizer.engine import Engine
+
+
+class ReviewTests(unittest.TestCase):
+    def test_anon_sets_review_before_proxy_start(self):
+        for name, adapter, cls in [('claude', proxy, 'Proxy'), ('agy', agy, 'AgyProxy')]:
+            for flags in [['--anon'], ['--anon', '--anon-ask']]:
+                with self.subTest(name=name, flags=flags), tempfile.TemporaryDirectory() as folder:
+                    engine = Engine([], b'k' * 32)
+                    with (patch.object(cli.sys, 'argv', ['anon', name, *flags]),
+                          patch.object(cli, 'STATE', Path(folder)),
+                          patch.object(cli.shutil, 'which', return_value='/mock'),
+                          patch.dict(cli.os.environ, {'DISPLAY': ':0'}, clear=True),
+                          patch.object(cli, 'load_engine', return_value=(engine, engine.key)),
+                          patch.object(cli, 'say'), patch.object(scan, 'load', return_value={'hide': {}}),
+                          patch.object(scan, 'asker') as review,
+                          patch.object(adapter, cls, side_effect=StopIteration) as constructor):
+                        with self.assertRaises(StopIteration):
+                            cli.main()
+                        review.assert_called_once()
+                        self.assertIs(engine.ask, review.return_value)
+                        self.assertIsNone(constructor.call_args.kwargs['bodies'])

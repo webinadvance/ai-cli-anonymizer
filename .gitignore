@@ -1,0 +1,17 @@
+models/
+.venv/
+results/
+__pycache__/
+.env
+.env.*
+*.log
+*.sqlite*
+*.db
+*.pem
+*.key
+known.json
+credentials.json
+token.json
+bodies/
+.cache/
+.ruff_cache/

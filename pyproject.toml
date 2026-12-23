@@ -1,0 +1,26 @@
+[project]
+name = "cli-anonymizer"
+version = "0.1.0"
+description = "Local PII/secret pseudonymizer for coding CLIs"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "gliner2[local]==2.2.0",
+    "torch",
+    "onnxruntime",
+    "tokenizers",
+    "numpy",
+    "huggingface-hub",
+    "aiohttp>=3.14,<4",
+    "cryptography>=51.0.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

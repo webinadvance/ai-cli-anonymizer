@@ -1,0 +1,128 @@
+"""Failures seen outside the development machine: proxies, fast typing, long sessions. Invented data only."""
+import json
+import os
+import pty
+import select
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+from anonymizer import cli, files, privacy, scan
+from anonymizer.engine import Engine, SpanCache, load_key
+
+
+class RobustnessTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_original_text_never_goes_through_a_configured_proxy(self):
+        _, env = cli.claude_command("claude", [], "http://127.0.0.1:9", self.root)
+        settings = json.loads((self.root / "settings.json").read_text())["env"]  # these win over the user's settings
+        for where in (env, settings):
+            for name in ("NO_PROXY", "no_proxy"):
+                self.assertIn("127.0.0.1", where[name])
+
+    def test_refused_starts(self):
+        for args, env, reason in [
+            (["claude", "--anon-stric"], {}, "unknown option"),
+            (["claude"], {"ANTHROPIC_BASE_URL": "https://gateway.example.test"}, "ANTHROPIC_BASE_URL"),
+            (["claude", "--anon"], {}, "graphical session"),
+        ]:
+            with self.subTest(args), patch.object(cli.sys, "argv", ["anon", *args]), patch.dict(os.environ, env, clear=True), \
+                    patch.object(cli.shutil, "which", return_value="/mock"), patch.object(cli, "MANAGED", []), \
+                    self.assertRaisesRegex(SystemExit, reason):
+                cli.main()
+
+    def test_missing_models_are_explained(self):
+        with patch("anonymizer.detectors.MODELS", self.root), patch.object(cli, "say"), self.assertRaisesRegex(SystemExit, "setup"):
+            cli.load_engine()
+
+    def test_enter_typed_early_does_not_drop_a_value(self):
+        """The real fzf in a pseudo terminal: add a value and press Enter at once."""
+        read, write = os.pipe()
+        pid, terminal = pty.fork()
+        if pid == 0:
+            try:
+                os.environ["TERM"] = "xterm"
+                picked = scan.pick([{"value": "Example Person", "label": "PERSON", "sure": False, "count": 1, "around": ""}])
+                os.write(write, json.dumps([x["value"] for x in picked or []]).encode())
+            finally:
+                os._exit(0)
+        os.close(write)
+
+        def wait(until, seconds=10):
+            seen, end = b"", time.monotonic() + seconds
+            while time.monotonic() < end and not until(seen):
+                if select.select([terminal], [], [], 0.05)[0]:
+                    try:
+                        seen += os.read(terminal, 65536)
+                    except OSError:
+                        break
+            return seen
+
+        wait(lambda s: b"Example" in s)
+        time.sleep(0.3)
+        os.write(terminal, b"xyz")
+        wait(lambda s: b"xyz" in s, 1)
+        os.write(terminal, b"\x19")
+        for _ in range(100):  # Enter again and again, also before the list is ready
+            try:
+                os.write(terminal, b"\r")
+            except OSError:
+                break
+            wait(lambda s: False, 0.03)
+            if select.select([read], [], [], 0)[0]:
+                break
+        self.assertTrue(select.select([read], [], [], 5)[0])
+        self.assertEqual(json.loads(os.read(read, 4096)), ["xyz"])
+        os.waitpid(pid, 0)
+        os.close(read)
+        os.close(terminal)
+
+    def test_final_check_reads_tool_data_shaped_like_a_protocol_block(self):
+        engine = Engine([], b"k" * 32)
+        for block in ({"type": "tool_use", "id": "a", "name": "t", "input": {"type": "thinking", "x": "a@example.test"}},
+                      {"functionCall": {"name": "t", "args": {"type": "fallback", "x": "a@example.test"}}}):
+            with self.assertRaises(privacy.ResidualData):
+                privacy.verify({"messages": [{"content": [block]}]}, engine)
+
+    def test_scan_reads_pictures_beside_text(self):
+        def run(*cmd, **_):
+            return {"pdfinfo": b"Pages: 1\n", "pdftotext": b"plain words " * 100, "pdftoppm": b"png",
+                    "pdfimages": b"h\n-\n1 0 image 1000 1000 rgb\n"}[cmd[0]]
+        with patch.object(files, "_run", run), patch.object(files, "ocr", return_value="Example Person"):
+            self.assertIn("Example Person", files.pdf_text(b"", require_complete=True))
+            self.assertNotIn("Example Person", files.pdf_text(b""))
+
+    def test_scan_refuses_a_page_nobody_could_read(self):
+        def run(*cmd, **_):
+            return {"pdfinfo": b"Pages: 1\n", "pdftotext": "\ue001\ue002".encode() * 50, "pdftoppm": b"png", "pdfimages": b""}[cmd[0]]
+        with patch.object(files, "_run", run), patch.object(files, "ocr", return_value=""), self.assertRaises(files.Unreadable):
+            files.pdf_text(b"", require_complete=True)
+
+    def test_parallel_first_sessions_share_one_key(self):
+        with ThreadPoolExecutor(16) as pool:
+            keys = set(pool.map(lambda _: load_key(self.root / "state"), range(64)))
+        self.assertEqual(len(keys), 1)
+        self.assertEqual([p.name for p in (self.root / "state").iterdir()], ["key"])
+        self.assertEqual((self.root / "state/key").stat().st_mode & 0o777, 0o600)
+
+    def test_span_cache_is_bounded(self):
+        with patch.object(SpanCache, "KEEP", 5), patch("anonymizer.engine.detector_version", return_value="v"):
+            cache = SpanCache(self.root / "s.sqlite", b"k")
+            for i in range(20):
+                cache.put(f"text {i}", [])
+            cache.db.close()
+            cache = SpanCache(self.root / "s.sqlite", b"k")
+            self.assertIsNone(cache.get("text 14"))
+            self.assertEqual(cache.get("text 15"), [])
+            cache.db.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

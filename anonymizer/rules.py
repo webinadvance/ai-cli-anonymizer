@@ -1,0 +1,266 @@
+"""Stage 1: patterns, confirmed by checksum wherever the format has one."""
+from __future__ import annotations
+
+import ipaddress
+import re
+import unicodedata
+
+from .spans import Span
+
+_ODD = dict(zip("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                [1, 0, 5, 7, 9, 13, 15, 17, 19, 21,
+                 1, 0, 5, 7, 9, 13, 15, 17, 19, 21, 2, 4, 18, 20, 11, 3, 6, 8,
+                 12, 14, 16, 10, 22, 25, 24, 23]))
+
+
+def cf_check_char(first15: str) -> str:
+    total = 0
+    for i, c in enumerate(first15.upper()):
+        if i % 2 == 0:
+            total += _ODD[c]
+        else:
+            total += int(c) if c.isdigit() else ord(c) - 65
+    return chr(65 + total % 26)
+
+
+def valid_cf(s: str) -> bool:
+    s = s.upper()
+    return len(s) == 16 and cf_check_char(s[:15]) == s[15]
+
+
+def luhn(s: str) -> bool:
+    digits = [int(c) for c in s if c.isdigit()]
+    total = 0
+    for i, d in enumerate(reversed(digits)):
+        if i % 2:
+            d = d * 2 - 9 if d > 4 else d * 2
+        total += d
+    return bool(digits) and total % 10 == 0
+
+
+def _wallet(s: str) -> bool:
+    return s[0] not in "13" or bool(re.search(r"\d", s[1:]) and re.search(r"[a-z]", s) and re.search(r"[A-Z]", s))
+
+
+def _spelled_out(s: str) -> bool:
+    """F E R R A R I, but not the column names A B C D E."""
+    return s.replace(" ", "") not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def valid_iban(s: str) -> bool:
+    s = re.sub(r"\s", "", s).upper()
+    if not 15 <= len(s) <= 34:
+        return False
+    return int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1
+
+
+def _public_ip(s: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(s)
+    except ValueError:
+        return False
+    return not (ip.is_loopback or ip.is_unspecified)
+
+
+_REFERENCE = re.compile(
+    r"\$\w+|\$\{\w+\}|\$\{\{.*\}\}|\$\(.*\)|<[\w .-]+>|\{\{.*\}\}|%\w+%|\[[\w .-]+\]|"
+    r"(?i:os\.|process\.|env[.\[(]|getenv|config[.\[(]|self\.|this\.).*|(?i:none|null|undefined|true|false)|"
+    r"[A-Za-z_][\w.]*\(.*\)[;,)]*|(?:~|\.{1,2})?/[\w./@+-]*")
+
+
+def _secret_value(s: str, shortest: int = 6) -> bool:
+    """Skip references to a secret, such as ${VAR}, os.environ[...], <token> or the path of a key file."""
+    return len(s) >= shortest and not _REFERENCE.fullmatch(s)
+
+
+_VARIABLE = re.compile(r"\$\w+|\$?\{.*\}|\$\(.*\)|<[\w .-]+>|%\w+%|\*+|\.+")
+_LABEL = re.compile(r"(?i)passwor[dt]|required|invalid|enter|your|forgot|inserisci|obbligatori|dimenticat|\btua\b")
+_LINE = r"(?:[^\s:=]{1,200}[:-]\d+[:-]|[ \t]*\d+[\t→:-]|[+>-])?[ \t]*(?:export |- )?"  # as shown by Read, grep -n and git diff
+
+
+# Defaults everyone knows: hiding "test" or "postgres" all over a project would only break the work.
+DUMMY = set("test admin root user guest postgres mysql redis example changeme password secret token none null".split())
+
+
+def _env_secret(m: re.Match) -> bool:
+    name, value = m[0][:m.start(1) - m.start()].lower(), m[1]
+    if value.lower() in DUMMY or re.search(r"(?:token|storage)_key=$|_(?:name|field|header)=$", name) and re.fullmatch(r"[A-Za-z_-]+", value):
+        return False
+    if "pass" in name and re.search(r"\d", value) and re.fullmatch(r"\w+\(\d*\)|\S{4,5}", value):
+        return not _VARIABLE.fullmatch(value) and not value.isdigit()
+    return _secret_value(value) and not value.isdigit()
+
+
+def _assigned_secret(m: re.Match) -> bool:
+    """`password: string` and `token = getToken` are code; `PASSWORD=word` in an env file is not."""
+    value = m[1]
+    if value[0] in "\"'":
+        value = value[1:-1]
+        if value.lower() in DUMMY:
+            return False
+        if "pass" in m[0][:m.start(1) - m.start()].lower():
+            return len(value) >= 4 and not _VARIABLE.fullmatch(value) and (bool(re.search(r"\d", value)) or not _LABEL.search(value))
+        return _secret_value(value) and not re.fullmatch(r"[A-Za-z]+(?:[ _.:-][A-Za-z]+)*", value)
+    if value.lower() in DUMMY:
+        return False
+    if value.isdigit():
+        return bool(re.search(r"(?i)pass|pwd", m[0])) and len(value) >= 6
+    if re.fullmatch(r"[A-Za-z_][A-Za-z_.]*[()\[\]{}|A-Za-z_.]*", value):
+        line = m.string.rfind("\n", 0, m.start()) + 1
+        return bool(re.fullmatch(_LINE + r"[A-Z0-9_]{1,80}=", m.string[line:m.start(1)][:320])) and _env_secret(m)
+    return _secret_value(value)
+
+
+SHORT_CODE_KEY = re.compile(r"(?i)passw|pwd|(?:^|_)(?:pin|otp|cvv2?|cvc2?)(?:_?code)?$")
+# The one address that commit messages carry; anybody else there is a person.
+PUBLIC_EMAILS = {"noreply@anthropic.com"}
+
+
+def number_label(n: int, key="") -> str | None:
+    """A JSON number that is a card, a mobile phone or a VAT number by its digits alone."""
+    s = str(n)
+    if re.fullmatch(r"[2-6]\d{15}|3[47]\d{13}", s) and luhn(s):
+        return "CARD"
+    if re.fullmatch(r"3[2-9]\d{8}", s) and not re.search(r"(?i)size|bytes|length|offset|time|count|total|position|hash|seed", str(key)):
+        return "PHONE"
+    # One in ten numbers of this length fits the check digit, so the name must say it too.
+    return "PIVA" if re.fullmatch(r"\d{10,11}", s) and luhn(s) and re.search(r"(?i)iva|vat|tax|fiscal", str(key)) else None
+
+
+SECRET_KEY = re.compile(r"(?i)passw(or)?d|passwd|pwd|(^|[_-])pass$|secret|api[_-]?key|access[_-]?key|private[_-]?key|(^|[_-])token$|^auth")
+
+_TYPES = {"string", "number", "boolean", "object", "null", "none", "undefined", "true", "false", "any", "int", "str", "self", "this"}
+
+
+_CF_D = "[0-9LMNPQRSTUV]"  # digits, or the letters that replace them on duplicates
+# (label, regex, group holding the value, check)
+RULES = [
+    ("SECRET", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S), 0, None),
+    ("SECRET", re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), 0, None),
+    ("SECRET", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{15,}|hf_[A-Za-z0-9]{20,}|"
+                          r"xox[abprs]-[\w-]{10,}|sk-[\w-]{16,}|[rsp]k_(?:live|test)_\w{10,}|AIza[\w-]{30,})"), 0, None),
+    ("SECRET", re.compile(r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+"), 0, None),
+    ("SECRET", re.compile(r"(?i)\bbearer\s+(?=[\w.~+/-]*\d)([\w.~+/=-]{12,})"), 1, None),
+    ("SECRET", re.compile(r"\b[a-z][a-z0-9+.-]{0,20}://[^\s:/@]{0,200}:([^\s@/]+)@"), 1, lambda s: s.lower() not in DUMMY and _secret_value(s, 4)),
+    ("SECRET", re.compile(r"(?i)(?:passw(?:or)?d|passwd|(?<![a-z])pass(?=[\"']?\s*[:=])|pwd|secret(?!ar)|token(?!i[sz])|api[_-]?key|access[_-]?key)[\w-]{0,40}"
+                          r"[\"']?\s*[:=]\s*(\"(?:\\.|[^\"\\\n])+\"|'(?:\\.|[^'\\\n])+'|[^\s\"',;&`]+)"), 1, _assigned_secret),
+    ("SECRET", re.compile(r"(?m)^" + _LINE + r"[A-Z0-9_]{0,60}(?:PASSW(?:OR)?D|PASS|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY)[A-Z0-9_]{0,40}="
+                          r"([^\s\"'#][^\s\"']*)"), 1, _env_secret),
+    ("SECRET", re.compile(r"(?i)authorization[\"']?\s*[:=]\s*[\"']?(?:basic|token|digest|bearer)\s+([\w.~+/=-]{8,})"), 1, None),
+    ("SECRET", re.compile(r"(?i)\bcookie[\"']?\s*:[^\n]{0,500}?(?:sess\w{0,10}|sid|csrf\w{0,12}|token)=([\w%.-]{12,})"), 1, None),
+    ("SECRET", re.compile(r"(?i)\b(?:session_?(?:id)?|sess|sid|csrf\w{0,12}|phpsessid|jsessionid|connect\.sid)=(?=[\w%.-]*\d)([\w%.-]{12,})"), 1, None),
+    ("SECRET", re.compile(r"(?i)\b(?:password|parola d'ordine|passphrase|pin)\s+(?:è|e'|is)\s+[\"']?([^\n,;\"']{4,40}?)(?=[.,;\"']?(?:\s|$))(?<=\d)"), 1, None),
+    ("SECRET", re.compile(r"(?i)\bpin\b\W{0,3}(\d{4,8})\b"), 1, None),
+    ("SECRET", re.compile(r"(?i)\b(?:allarme|antifurto|cancello|portone)\s+(?:si\s+)?(?:toglie|disattiva|apre|sblocca)\s+con\s+(\d{4,8})\b"), 1, None),
+    ("SECRET", re.compile(r"(?i)\b(?:codice (?:di accesso|d['’]accesso|del cancello|del portone|dell['’]allarme)|access code|alarm code|door code)"
+                          r"(?:\s+(?:è|is|e'))?\s*[:=]?\s*(\d{4,8})\b"), 1, None),
+    ("ADDRESS", re.compile(r"(?i)\b(?:via|viale|piazza|vicolo|corso) +(?:[^\W\d_][^\W\d_’']*[’'-]? +){1,4}\d{1,4}[a-z]? +a +[^\W\d_]{3,}\b"), 0, None),
+    # "il pin della carta è 4821", "CVV 482", "codice OTP: 482913"
+    ("SECRET", re.compile(r"(?i)\b(?:pin|cvv2?|cvc2?|otp|codice di (?:sicurezza|verifica)|(?:security|verification) code)\b"
+                          r"(?:[ \t]+(?:e'|(?:è|e|is|di|del|della|dello|for|the|my|your|mio|mia|tuo|tua|carta|card|bancomat|sim|code|codice|number|numero)\b)){0,4}[\"']?\s{0,3}[:=]?\s{0,3}[\"']?(\d{3,8})(?!\w|\.\d)"), 1, None),
+    ("SECRET", re.compile(r"(?i:\b(?:seed(?:[ _-]phrase)?|recovery phrase|mnemonic|frase (?:di recupero|seed))\b)[\"']?\s*[:=]\s*[\"']?"
+                          r"((?:[A-Za-z]{3,8}\s+){11}[A-Za-z]{3,8}(?:(?:\s+[A-Za-z]{3,8}){3}){0,4})\b"), 1, None),
+    ("SECRET", re.compile(r"(?i)api[_-]?key[\"']?\s*[:=]\s*([\"'])([a-z]{16,})\1"), 2, None),
+    ("ID", re.compile(r"(?<![\w:-])(?!(?:00[:-]){5}|(?i:ff[:-]){5})[0-9a-fA-F]{2}([:-])(?:[0-9a-fA-F]{2}\1){4}[0-9a-fA-F]{2}(?![\w:-])"), 0, None),  # MAC
+    ("ACCOUNT", re.compile(r"\b(?:bc1[a-z0-9]{25,62}|0x[a-fA-F0-9]{40}|[13][1-9A-HJ-NP-Za-km-z]{25,34})\b"), 0, _wallet),
+    ("ID", re.compile(r"(?<![\w ])(?:[A-ZÀ-Þ] ){4,}[A-ZÀ-Þ](?![\w]| [A-ZÀ-Þ]\b)"), 0, _spelled_out),
+    ("PHONE", re.compile(r"(?i)\b(?:(?:zero|uno|due|tre|quattro|cinque|sei|sette|otto|nove|one|two|three|four|five|six|seven|eight|nine)\b[\s,.-]*){6,}(?<=\w)"), 0, None),
+    ("EMAIL", re.compile(r"(?i)\b\w+(?:\s+(?:punto|dot|trattino|underscore)\s+\w+){0,4}\s+(?:chiocciola|\(?at\)?)\s+[\w-]+(?:\s+(?:punto|dot)\s+\w+){1,3}"), 0, None),
+    ("EMAIL", re.compile(r"(?<![\w.+-])[\w.+-]+[@\uff20](?:[\w-]+\.)+[A-Za-z][\w-]+"), 0, None),
+    ("IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?:[ \u00a0\u202f]?[A-Z0-9]){11,30}\b"), 0, None),  # check applied in _iban
+    ("CF", re.compile(rf"\b[A-Z]{{6}}{_CF_D}{{2}}[A-EHLMPRST]{_CF_D}{{2}}[A-Z]{_CF_D}{{3}}[A-Z]\b", re.I), 0, valid_cf),
+    ("CARD", re.compile(r"(?<![\d.])[2-6](?:(?:[ -]|\r?\n)?\d){12,18}(?![\d.])"), 0, luhn),
+    ("PIVA", re.compile(r"(?<![\w.])(?:IT)?(\d{11})(?![\w.])"), 1, luhn),
+    ("IP", re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\d)"), 0, _public_ip),
+    ("PHONE", re.compile(r"(?<![\w+])(?:\+|00)\d{1,3}[ \u00a0\u202f.-]?\d{2,4}(?:[ \u00a0\u202f.-]?\d{2,4}){1,4}(?!\w)"), 0, None),
+    ("PHONE", re.compile(r"(?<![\w.+-])3\d{2}[ \u00a0\u202f.-]?\d{3}[ \u00a0\u202f.-]?\d{3,4}(?!\w|[.-]\d)"), 0, None),
+    ("USERNAME", re.compile(r"(?i)\b(?:user(?:name)?|utente|login)(?:=|[\"']?: ?|\s+(?:è|e'?|is)\s+)[\"']?([\w.-]{3,40})(?![\w(\[])"), 1,
+     lambda s: bool(re.search(r"[\d_.-]\w", s)) and not s.isdigit()),
+    ("USERNAME", re.compile(r"(?i)\b(?:user(?:name)?|login)=([a-z]{6,40})(?![\w(\[.])"), 1, lambda s: s.lower() not in _TYPES),
+    ("USERNAME", re.compile(r"(?i)\b(?:github\.com|gitlab\.com|bitbucket\.org|x\.com|twitter\.com|instagram\.com|facebook\.com|tiktok\.com|t\.me|"
+                            r"linkedin\.com/in|medium\.com|dev\.to)/@?([\w.-]{2,60}[\w-])/?(?![\w/.-]*[\w/])"), 1,
+     lambda s: s.lower() not in {"features", "pricing", "login", "settings", "marketplace", "about", "explore", "anthropics", "orgs", "topics"}),
+    ("USERNAME", re.compile(r"(?:/home/|/Users/|[A-Za-z]:\\Users\\)([\w.-]+)"), 1,
+     lambda s: s.lower() not in {"user", "username", "shared", "public"}),
+]
+
+
+def _iban(value: str) -> str | None:
+    """The pattern may swallow following words, so shorten it until mod-97 fits."""
+    for end in range(len(value), 14, -1):
+        if not value[end - 1].isspace() and valid_iban(value[:end]):
+            if end == len(value) or not value[end].isalnum():
+                return value[:end]
+    return None
+
+
+# A label alone on its line, as in a letter or on a screen: there even an odd or short password is one.
+_LABELLED = re.compile(r"(?im)^[ \t>*•-]*(?:password|passwd|passcode|pwd|pin)(?:[ \t]+[^\W\d_]+){0,2}[ \t]*:[ \t]+([^\s\"'`(){}\[\]<>,;$]{4,64})[ \t\r]*$")
+
+
+def _odd(value: str) -> bool:
+    return value.lower() not in DUMMY and not PLACEHOLDER_LIKE.fullmatch(value) and (
+        any(not c.isalpha() for c in value) or not (value.islower() or value.isupper() or value.istitle()))
+
+
+PLACEHOLDER_LIKE = re.compile(r"[A-Z]+_[0-9a-f]{8}")
+# Cut off by a narrow field, or misread by OCR (1T77...): no checksum can confirm it, so it needs ten real digits.
+_CUT_IBAN = re.compile(r"(?<![A-Za-z0-9])[I1l|!]T(?:\s{0,4}[0-9OoIlSBZ]){2}\s{0,4}[A-Z0-9](?:\s{0,4}[0-9A-Z]){8,22}")
+
+
+def _card(value: str) -> str | None:
+    """The pattern may swallow the next number, so shorten it until the check digit fits."""
+    for end in range(len(value), 12, -1):
+        digits = re.sub(r"\D", "", value[:end])
+        if value[end - 1].isdigit() and not value[end:end + 1].isdigit() and len(digits) >= 13 and luhn(digits):
+            return value[:end]
+    return None
+
+
+def _flat(text: str) -> str:
+    """NFKC one character at a time, where positions stay the same: thin spaces, full-width digits."""
+    if text.isascii():
+        return text
+    return "".join(n if len(n := unicodedata.normalize("NFKC", c)) == 1 else c for c in text)
+
+
+STRUCTURED = {"EMAIL", "PHONE", "IBAN", "CF", "CARD", "PIVA"}
+
+
+def detect(text: str, *, structured_only=False) -> list[Span]:
+    text = _flat(text)
+    out = []
+    for label, rx, group, check in RULES:
+        if structured_only and label not in STRUCTURED:
+            continue
+        for m in rx.finditer(text):
+            value, start = m.group(group), m.start(group)
+            if label == "IBAN":
+                value = _iban(value)
+                if value is None:
+                    continue
+            elif label == "CARD":
+                value = _card(value)
+                if value is None:
+                    continue
+            elif check and not check(m if check in (_assigned_secret, _env_secret) else value):
+                continue
+            if len(value) > 2 and value[0] in "\"'" and value[-1] == value[0]:
+                value, start = value[1:-1], start + 1
+            out.append(Span(start, start + len(value), label, "rules"))
+    if structured_only:
+        # Keep the original overlap handling for addresses inside connection strings.
+        if any(s.label == "EMAIL" for s in out):
+            return [s for s in detect(text) if s.label in STRUCTURED]
+    else:
+        known = [s for s in out if s.label == "SECRET"]
+        for m in _LABELLED.finditer(text):
+            if _odd(m[1]) and not any(s.start < m.end(1) and m.start(1) < s.end for s in known):
+                out.append(Span(m.start(1), m.end(1), "SECRET", "rules"))
+    whole = [s for s in out if s.label == "IBAN"]
+    for m in _CUT_IBAN.finditer(text):
+        if sum(c.isdigit() for c in m[0]) >= 10 and not any(s.start < m.end() and m.start() < s.end for s in whole):
+            out.append(Span(m.start(), m.end(), "IBAN", "rules"))
+    # In scheme://user:password@host the tail also looks like an email address.
+    secrets = [s for s in out if s.label == "SECRET"]
+    return [s for s in out if s.label != "EMAIL" or not any(x.start <= s.start < x.end for x in secrets)]
