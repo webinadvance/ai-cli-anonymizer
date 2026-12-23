@@ -65,13 +65,10 @@ Your usual Claude Code or agy options still work. See the [guide](GUIDE.md) for 
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A[Claude Code or agy] -->|original text| B[Local proxy<br>detect, review, mask]
-    B -->|placeholders| C[Model provider]
-    C -->|placeholders| B
-    B -->|real values| A
-```
+1. Your CLI talks to a small proxy on your computer instead of the provider.
+2. The proxy finds private values, asks you when unsure, and swaps them for placeholders.
+3. A final check blocks the request if a known value is still in it.
+4. The provider gets placeholders. The proxy puts the real values back in the reply.
 
 ## Know the limits
 
