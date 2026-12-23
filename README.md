@@ -5,7 +5,7 @@
 **Use cloud coding assistants without showing them your private data.**
 
 Keep using Claude Code and agy exactly as you do now. Just start them with `anon`.<br>
-The AI works with placeholders. You always see the real values.
+The AI works with placeholders. You see the real values.
 
 [![Tests](https://github.com/webinadvance/ai-cli-anonimizer/actions/workflows/test.yml/badge.svg)](https://github.com/webinadvance/ai-cli-anonimizer/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/webinadvance/ai-cli-anonimizer?include_prereleases&label=release)](https://github.com/webinadvance/ai-cli-anonimizer/releases)
@@ -13,9 +13,7 @@ The AI works with placeholders. You always see the real values.
 
 [Quick start](#quick-start) · [Usage](#usage) · [How it works](#how-it-works) · [Guide](GUIDE.md)
 
-<img src="assets/demo.gif" width="820" alt="Terminal demo: a file with a name, phone, email, IBAN and password is reviewed locally. Claude answers with the real values, while the logged request holds only placeholders.">
-
-<sub>Real session with invented data. Waiting time shortened.</sub>
+<img src="assets/how-it-works.gif" width="820" alt="Cartoon: a developer uses Claude Code as usual. A robot on their computer replaces a name, phone and password with placeholders. The AI cloud sees only placeholders, and the reply comes back with the real name.">
 
 </div>
 
@@ -27,6 +25,16 @@ The AI works with placeholders. You always see the real values.
 ```
 
 Same interface, same commands, same login. You type real names and get real names back. Masking happens in between, and a window opens only when the tool is unsure about a value.
+
+## See it run
+
+<div align="center">
+
+<img src="assets/demo.gif" width="820" alt="Terminal demo: a file with a name, phone, email, IBAN and password is reviewed locally. Claude answers with the real values, while the logged request holds only placeholders.">
+
+<sub>Real session with invented data. Waiting time shortened.</sub>
+
+</div>
 
 ## What the provider sees
 
