@@ -1,14 +1,14 @@
 <div align="center">
 
-# AI CLI Anonimizer
+# AI CLI Anonymizer
 
 **Mask private data before it reaches your cloud coding assistant.**
 
 Keep using Claude Code and agy (Antigravity CLI) as you do now. Just start them with `anon`.<br>
 The AI works with placeholders. You see the real values.
 
-[![Tests](https://github.com/webinadvance/ai-cli-anonimizer/actions/workflows/test.yml/badge.svg)](https://github.com/webinadvance/ai-cli-anonimizer/actions/workflows/test.yml)
-[![Release](https://img.shields.io/github/v/release/webinadvance/ai-cli-anonimizer?include_prereleases&label=release)](https://github.com/webinadvance/ai-cli-anonimizer/releases)
+[![Tests](https://github.com/webinadvance/ai-cli-anonymizer/actions/workflows/test.yml/badge.svg)](https://github.com/webinadvance/ai-cli-anonymizer/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/webinadvance/ai-cli-anonymizer?include_prereleases&label=release)](https://github.com/webinadvance/ai-cli-anonymizer/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [Quick start](#quick-start) · [Usage](#usage) · [How it works](#how-it-works) · [Guide](GUIDE.md)
@@ -53,19 +53,15 @@ Same interface, same commands, same login. You type real names and get real name
 
 ## Quick start
 
-Linux on x86_64 or aarch64, with [uv](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in [Claude Code](https://code.claude.com/docs) or agy. The review window needs a graphical session and kitty, alacritty, foot or xterm. PDFs and images need Poppler and Tesseract. Setup tells you what is missing.
+Linux on x86_64 or aarch64, with [uv](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in [Claude Code](https://code.claude.com/docs) or agy. The review window needs a graphical session and kitty, alacritty, foot or xterm. PDFs and images need Poppler and Tesseract. `anon setup` tells you what is missing.
 
 ```sh
-git clone https://github.com/webinadvance/ai-cli-anonimizer.git
-cd ai-cli-anonimizer
-./setup
-```
-
-Setup downloads about 1.9 GB of models, needs no sudo and offers to install the `anon` command. Without it, use `./anon`.
-
-```sh
+uv tool install git+https://github.com/webinadvance/ai-cli-anonymizer
+anon setup     # downloads about 1.9 GB of models, once
 anon claude
 ```
+
+To update, run `uv tool upgrade ai-cli-anonymizer`, then `anon setup`. Your models and saved choices stay.
 
 ## Usage
 

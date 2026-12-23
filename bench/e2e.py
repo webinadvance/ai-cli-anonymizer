@@ -85,7 +85,7 @@ def run(name):
         shutil.copy(d / "form.pdf", d / "CV_Elena_Bertolazzi_EN.pdf")
         t = time.time()
         def claude(prompt, *more):
-            return subprocess.run([str(HERE.parent.resolve() / "anon"), "claude", "--no-review", "--anon-log", "--model", "opus" if name == "thinking" else "haiku", "--strict-mcp-config",
+            return subprocess.run([str(pathlib.Path(sys.executable).with_name("anon")), "claude", "--no-review", "--anon-log", "--model", "opus" if name == "thinking" else "haiku", "--strict-mcp-config",
                                    "--allowedTools=Read,Edit,Write,Agent,Bash(grep *),Bash(cat *)", "--output-format", "json", *more, "-p", prompt],
                                   cwd=d, env={**os.environ, "XDG_DATA_HOME":state}, capture_output=True, text=True, timeout=400, stdin=subprocess.DEVNULL)
         try:

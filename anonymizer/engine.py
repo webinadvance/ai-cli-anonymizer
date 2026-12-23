@@ -15,7 +15,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import rules, privacy
+from . import MODELS, rules, privacy
 from .policy import LABELS, PLACEHOLDER, as_read, filter_spans, handle_of, is_weak, name_forms, spaced, standalone_tags
 from .spans import Span, merge
 
@@ -24,13 +24,12 @@ STATE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / 
 
 def detector_version():
     # Fingerprint code and installed model metadata without rereading gigabytes of weights.
-    root = Path(__file__).resolve().parent
-    version = hashlib.sha256((root / "detectors.py").read_bytes())
+    version = hashlib.sha256(Path(__file__).with_name("detectors.py").read_bytes())
     for name in ("rizzo", "gliner"):
-        for p in sorted((root.parent / "models" / name).rglob("*")):
+        for p in sorted((MODELS / name).rglob("*")):
             if ".cache" not in p.parts and p.is_file():
                 stat = p.stat()
-                version.update(str((p.relative_to(root.parent), stat.st_size, stat.st_mtime_ns)).encode())
+                version.update(str((p.relative_to(MODELS), stat.st_size, stat.st_mtime_ns)).encode())
     return version.hexdigest()
 
 

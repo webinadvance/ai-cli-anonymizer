@@ -1,16 +1,15 @@
-"""Install missing local inference assets. Verify local model and OCR data on explicit setup."""
+"""anon setup: check the needed programs, then download what is missing and verify every model file."""
 import hashlib
+import os
 import platform
 import shutil
-import sys
 import tarfile
 from pathlib import Path
 from urllib.request import urlopen
 
-from huggingface_hub import hf_hub_download
+from . import MODELS as ROOT
 
-ROOT = Path(__file__).resolve().parent / "models"
-MODELS = {
+HUB = {
     "rizzo": ("SoldaLabs/rizzo-pii-0.3B-onnx", "b81b088429b053ee0ff6a025980684eb56549aed", {
         "config.json": "6b9d5bdd4a194d40fb40c53fdc302e225514cd7940d97f657c4082454ee7e91b",
         "model.onnx": "2b69b35c2e9284262fa26b9bfef5e9725ce67c88e3a1b856660f9307e7a165da",
@@ -55,10 +54,10 @@ def install(target, digest, download):
         download(part)
     except OSError as e:  # every network error of urllib and huggingface-hub
         raise SystemExit(f"Cannot download {target.name} ({type(e).__name__}). Check the connection and free disk space, "
-                         "then run setup again. Finished files are kept.") from None
+                         "then run anon setup again. Finished files are kept.") from None
     if not valid(part, digest):
         shutil.rmtree(tmp)
-        raise SystemExit(f"Unexpected data for {target.name}. Run setup again.")
+        raise SystemExit(f"Unexpected data for {target.name}. Run anon setup again.")
     part.replace(target)
     shutil.rmtree(tmp)
 
@@ -68,9 +67,25 @@ def fetch(url, part):
         shutil.copyfileobj(response, file)
 
 
-def main():
-    if "--ocr-only" not in sys.argv:
-        for folder, (repo, revision, files) in MODELS.items():
+def check_programs():
+    tools = ("tesseract", "pdfinfo", "pdftotext", "pdfimages", "pdftoppm", "less")
+    if missing := [t for t in tools if not shutil.which(t)]:
+        print(f"""Missing programs for documents or preview: {", ".join(missing)}
+  Debian, Ubuntu: sudo apt install poppler-utils tesseract-ocr less
+  Fedora:         sudo dnf install poppler-utils tesseract less
+  Arch:           sudo pacman -S poppler tesseract less""")
+    if not any(shutil.which(t) for t in ("kitty", "alacritty", "foot", "xterm")):
+        print("The review window needs kitty, alacritty, foot or xterm. Install one, or start sessions with --no-review.")
+    if not (shutil.which("claude") or shutil.which("agy")):
+        print("Install Claude Code or agy and sign in before you start a session.")
+
+
+def download_models(ocr_only=False):
+    ROOT.mkdir(parents=True, exist_ok=True)
+    if not ocr_only:
+        os.environ.pop("HF_HUB_OFFLINE", None)
+        from huggingface_hub import hf_hub_download
+        for folder, (repo, revision, files) in HUB.items():
             for name, digest in files.items():
                 def download(part):
                     source = hf_hub_download(repo, name, revision=revision, local_dir=part.parent / "hub")
@@ -94,11 +109,16 @@ def main():
         part.chmod(0o755)
 
     install(ROOT / "fzf", digest, fzf)
-    print("Requested model files verified.")
 
 
-if __name__ == "__main__":
+def main(args):
+    if args not in ([], ["--ocr-only"]):
+        raise SystemExit("Usage: anon setup")
+    check_programs()
+    print(f"Models: {ROOT} (about 1.9 GB, only missing files are downloaded)", flush=True)
     try:
-        main()
+        download_models(bool(args))
     except KeyboardInterrupt:
-        raise SystemExit("\nInterrupted. Run setup again to continue. Finished files are kept.") from None
+        raise SystemExit("\nInterrupted. Run anon setup again to continue. Finished files are kept.") from None
+    print("Ready. Start with: anon claude" if shutil.which("claude") or not shutil.which("agy") else "Ready. Start with: anon agy")
+    return 0

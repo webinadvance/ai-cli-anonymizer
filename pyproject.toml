@@ -1,21 +1,40 @@
 [project]
-name = "cli-anonymizer"
-version = "0.1.0"
-description = "Local PII/secret pseudonymizer for coding CLIs"
+name = "ai-cli-anonymizer"
+version = "0.2.0"
+description = "Masks private data on your computer before Claude Code or agy sends it to the model provider"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
+classifiers = ["Operating System :: POSIX :: Linux", "Development Status :: 4 - Beta"]
+# Exact versions: installing as a tool does not use uv.lock, and other versions could detect differently.
 dependencies = [
     "gliner2[local]==2.2.0",
-    "torch",
-    "onnxruntime",
-    "tokenizers",
-    "numpy",
-    "huggingface-hub",
-    "aiohttp>=3.14,<4",
-    "cryptography>=51.0.1",
+    "torch==2.16.0",
+    "transformers==5.27.1",
+    "peft==0.22.0",
+    "safetensors==0.8.0",
+    "onnxruntime==1.32.0",
+    "tokenizers==0.23.3",
+    "numpy==2.5.5",
+    "huggingface-hub==2.8.0",
+    "aiohttp==3.14.5",
+    "cryptography==51.0.1",
 ]
 
-[tool.uv]
-package = false
+[project.scripts]
+anon = "anonymizer.cli:run"
+
+[project.urls]
+Homepage = "https://github.com/webinadvance/ai-cli-anonymizer"
+
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "anonymizer"
+module-root = ""
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }

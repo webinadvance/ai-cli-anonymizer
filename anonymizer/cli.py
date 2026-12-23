@@ -1,5 +1,5 @@
-"""./anon agy [--no-review] [--anon-strict] [--anon-scan[=FOLDER]] [--anon-log] [agy arguments]
-./anon claude [--no-review] [--anon-strict] [--anon-scan[=FOLDER]] [--anon-images] [--anon-log] [claude arguments]
+"""anon agy [--no-review] [--anon-strict] [--anon-scan[=FOLDER]] [--anon-log] [agy arguments]
+anon claude [--no-review] [--anon-strict] [--anon-scan[=FOLDER]] [--anon-images] [--anon-log] [claude arguments]
 
 Runs one CLI session through the local anonymizer. Doubtful values are shown to you before they are sent.
   --no-review    mask automatically and never ask
@@ -11,7 +11,7 @@ Runs one CLI session through the local anonymizer. Doubtful values are shown to 
   --anon-type    restore non-secret values for typing in matching Hyprland windows
   --anon-preview  approve the final JSON of each model request in a local window
 
-anon setup       Verify the installation and offer to link the launcher.
+anon setup       Download the models, or check them after an update.
 anon forget [--all]: remove one saved decision interactively or reset all decisions
 anon watch [--history] [--clear]  Show complete logged model bodies, including repeated content.
 anon scan [--all] [FOLDER or FILES]: only the check; the choices apply to every later session
@@ -31,6 +31,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import MODELS
 from .engine import STATE, Engine, SpanCache, load_key
 
 # These upload local files or start remote work without going through the proxy.
@@ -77,9 +78,8 @@ def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: 
 
 
 def load_engine() -> tuple[Engine, bytes]:
-    from .detectors import MODELS
     if not all((MODELS / f).exists() for f in ("rizzo/model.onnx", "gliner/model.safetensors", "ocr/osd.traineddata", "fzf")):
-        raise SystemExit("[anon] setup is not complete. Run: anon setup (or ./setup in the project folder)")
+        raise SystemExit("[anon] setup is not complete. Run: anon setup")
     say("loading Rizzo and GLiNER...")
     import logging
     logging.getLogger("transformers").setLevel(logging.ERROR)
@@ -101,6 +101,9 @@ def main() -> int:
         print(__doc__)
         return 0 if args else 2
     name, rest = args[0], args[1:]
+    if name == "setup":
+        from .setup import main as setup
+        return setup(rest)
     if name == "watch":
         from .watch import main as watch
         return watch(rest)
@@ -235,7 +238,11 @@ def main() -> int:
     return code if code >= 0 else 128 - code
 
 
-if __name__ == "__main__":
+def run() -> None:
     code = main()
     sys.stdout.flush()
     os._exit(code)  # do not wait for a scan nobody needs any more
+
+
+if __name__ == "__main__":
+    run()

@@ -12,7 +12,9 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-OCR_DATA = Path(__file__).resolve().parent.parent / "models/ocr"
+from . import MODELS
+
+OCR_DATA = MODELS / "ocr"
 MAX_PAGES = 100
 _ENV = {"PATH": os.environ.get("PATH", "/usr/bin"), "LC_ALL": "C.UTF-8", "OMP_THREAD_LIMIT": "1"}
 _pool = ThreadPoolExecutor(8)

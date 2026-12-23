@@ -41,7 +41,7 @@ class RobustnessTests(unittest.TestCase):
                 cli.main()
 
     def test_missing_models_are_explained(self):
-        with patch("anonymizer.detectors.MODELS", self.root), patch.object(cli, "say"), self.assertRaisesRegex(SystemExit, "setup"):
+        with patch.object(cli, "MODELS", self.root), patch.object(cli, "say"), self.assertRaisesRegex(SystemExit, "setup"):
             cli.load_engine()
 
     def test_enter_typed_early_does_not_drop_a_value(self):

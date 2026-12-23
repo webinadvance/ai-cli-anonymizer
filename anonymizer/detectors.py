@@ -8,9 +8,8 @@ from pathlib import Path
 os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_VERBOSITY="error", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
                   ORT_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false")
 
+from . import MODELS  # noqa: E402
 from .spans import Span  # noqa: E402
-
-MODELS = Path(__file__).resolve().parent.parent / "models"
 
 # Dates, times, amounts and gender are everywhere in logs and code; hiding them
 # would break the CLI's work. GLiNER still looks for dates of birth.

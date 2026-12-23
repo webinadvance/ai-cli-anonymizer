@@ -29,10 +29,9 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import rules, privacy
+from . import MODELS, rules, privacy
 from .engine import STATE, Engine, load_key
 from .files import Unreadable, ocr, pdf_text
-from .detectors import MODELS
 from .policy import _DOCUMENT, CANON, COMMON, PLACEHOLDER, filter_spans, is_weak
 from .spans import grow_to_word, merge
 
@@ -307,8 +306,7 @@ def window(items: list[dict] | dict, env: dict[str, str]) -> list[dict] | None:
     with tempfile.TemporaryDirectory(prefix="anon-", dir="/dev/shm" if os.path.isdir("/dev/shm") else None) as d:
         path = Path(d, "ask.json")
         path.write_text(json.dumps(items))
-        launcher = Path(__file__).resolve().parent.parent / "anon.py"
-        proc = subprocess.run([*terminal, sys.executable, "-I", str(launcher), "pick", str(path)], env=env,
+        proc = subprocess.run([*terminal, sys.executable, "-I", "-m", "anonymizer.cli", "pick", str(path)], env=env,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         answer = Path(d, "answer.json")
         if not answer.exists():
