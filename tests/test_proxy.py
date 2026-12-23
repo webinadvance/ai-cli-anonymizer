@@ -2,6 +2,8 @@
 import asyncio
 import copy
 import json
+import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -115,7 +117,10 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(second.detectors[0].calls, 0)
             for f in Path(d).iterdir():
                 self.assertNotIn(b"Elena", f.read_bytes())
-                self.assertEqual(f.stat().st_mode & 0o077, 0, f)
+                if os.name == "posix":
+                    self.assertEqual(f.stat().st_mode & 0o077, 0, f)
+            first.cache.db.close()
+            second.cache.db.close()
 
     def test_chunks_cover_the_text(self):
         for text in ("a" * 9000, "riga di testo\n" * 900, "par\n\n" * 2000, "", "x"):
@@ -299,6 +304,7 @@ class ReplyTests(unittest.TestCase):
             self.assertNotIn("Elena", out, tool)
             self.assertNotIn("Zx81", out, tool)
 
+    @unittest.skipIf("system32" in (shutil.which("bash") or "system32").lower(), "needs a real bash, not the WSL launcher")
     def test_shell_quoting(self):
         value = """Elena "d'Arc" $HOME `x`"""
         e = engine()
@@ -308,7 +314,7 @@ class ReplyTests(unittest.TestCase):
                         f"cat <<'EOF'\n{tag}\nEOF", f"cat <<EOF\n{tag}\nEOF",
                         f"cat >/dev/null <<'EOF'\nit's\nEOF\nprintf %s {tag}"):
             shown = restore_input(e, "Bash", {"command": command})["command"]
-            out = subprocess.run(["bash", "-c", shown], capture_output=True, text=True).stdout
+            out = subprocess.run([shutil.which("bash"), "-c", shown], capture_output=True, text=True).stdout
             self.assertEqual(out.strip(), value, command)
 
     def test_structured_output_stays_valid_json(self):

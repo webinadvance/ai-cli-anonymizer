@@ -6,14 +6,12 @@ Values and files already decided on are not shown again; --all shows everything 
 from __future__ import annotations
 
 import base64
-import fcntl
 import getpass
 import hashlib
 import hmac
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,14 +27,14 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import MODELS, rules, privacy
+from . import MODELS, WINDOWS, rules, privacy, system
 from .engine import STATE, Engine, load_key
 from .files import Unreadable, ocr, pdf_text
 from .policy import _DOCUMENT, CANON, COMMON, PLACEHOLDER, filter_spans, is_weak
 from .spans import grow_to_word, merge
 
 STORE = STATE / "known.json"
-FZF = MODELS / "fzf"  # pinned by setup: many distributions ship one that is too old
+FZF = MODELS / ("fzf.exe" if WINDOWS else "fzf")  # pinned by setup: many distributions ship one that is too old
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
 OFFICE = {".docx": "word/document.xml", ".odt": "content.xml"}
 TEXT = {".txt", ".md", ".csv", ".tsv", ".eml", ".json", ".html", ".xml", ".log", ".yaml", ".yml"}
@@ -93,14 +91,13 @@ def save(store: dict, path: Path = STORE) -> None:
     with os.fdopen(fd, "w") as f:
         token = _cipher(path.parent).encrypt(json.dumps(store).encode())
         json.dump({"encrypted": token.decode("ascii")}, f)
-    os.replace(part, path)
+    system.replace(part, path)
 
 
 @contextmanager
 def locked():
     """Two scans may end at the same time; neither may lose the choices of the other."""
-    with open(STORE.with_suffix(".lock"), "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    with system.exclusive(STORE.with_suffix(".lock")):
         yield
 
 
@@ -247,6 +244,10 @@ def pick(items: list[dict], note: str = "Enter = save   Esc = cancel") -> list[d
                                 "count": "?", "around": "Added locally. Saved on Enter."})
 
 
+def _fzf_env():
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith("FZF_")}
+
+
 def _pick_once(items, note):
     lines = []
     for i, c in enumerate(items):
@@ -255,21 +256,24 @@ def _pick_once(items, note):
     ticked = "+".join(f"pos({i + 1})+select" for i, c in enumerate(items) if c["sure"])
     # Enter must not count before the ticks are in place: everything would be saved as not to hide.
     start = f"start:unbind(enter,ctrl-y)' --bind='load:{ticked + '+' if ticked else ''}first+rebind(enter,ctrl-y)"
-    options = tempfile.NamedTemporaryFile("w", prefix="anon-", suffix=".fzf")  # may be too long for an argument
-    options.write(f"--bind='{start}'\n")
-    options.flush()
-    r = subprocess.run(
-        [str(FZF), "--print-query", "--multi", "--ansi", "--sync", "--no-sort", "--layout=reverse", "--delimiter=\t", "--with-nth=2..", "--marker=✔ ",
-         "--prompt=search> ", "--with-shell=sh -c", "--bind", 'enter:transform:echo "print(save-$FZF_SELECT_COUNT)+accept"', '--bind', 'ctrl-y:transform:echo "print(add-$FZF_SELECT_COUNT)+accept"', "--bind", "left-click:toggle,right-click:toggle,double-click:toggle,space:toggle,alt-space:put( ),ctrl-a:select-all,ctrl-d:deselect-all",
-         "--header", f"{note}\nClick (or Space) = hide everywhere   "
-                     "Ctrl-A = all   Ctrl-D = none\nAlt-Space types a space. Ctrl-Y adds the typed value. Enter saves choices locally."],
-        input="\n".join(lines), stdout=subprocess.PIPE, text=True, env={k: v for k, v in os.environ.items() if not k.startswith("FZF_")} | {"FZF_DEFAULT_OPTS_FILE": options.name})
-    options.close()
+    # On Windows a file that is still open cannot be read by fzf, so it is closed first.
+    options = tempfile.NamedTemporaryFile("w", prefix="anon-", suffix=".fzf", encoding="utf-8", delete_on_close=False)  # may be too long for an argument
+    shell, count = ("cmd /d /s /c", "%FZF_SELECT_COUNT%") if WINDOWS else ("sh -c", "$FZF_SELECT_COUNT")
+    say = (lambda word: f"echo print({word}-{count})+accept") if WINDOWS else (lambda word: f'echo "print({word}-{count})+accept"')
+    with options:
+        options.write(f"--bind='{start}'\n")
+        options.close()
+        r = subprocess.run(
+            [str(FZF), "--print-query", "--multi", "--ansi", "--sync", "--no-sort", "--layout=reverse", "--delimiter=\t", "--with-nth=2..", "--marker=✔ ",
+             "--prompt=search> ", f"--with-shell={shell}", "--bind", f"enter:transform:{say('save')}", "--bind", f"ctrl-y:transform:{say('add')}", "--bind", "left-click:toggle,right-click:toggle,double-click:toggle,space:toggle,alt-space:put( ),ctrl-a:select-all,ctrl-d:deselect-all",
+             "--header", f"{note}\nClick (or Space) = hide everywhere   "
+                         "Ctrl-A = all   Ctrl-D = none\nAlt-Space types a space. Ctrl-Y adds the typed value. Enter saves choices locally."],
+            input="\n".join(lines).encode("utf-8", "replace"), stdout=subprocess.PIPE, env=_fzf_env() | {"FZF_DEFAULT_OPTS_FILE": options.name})
     if r.returncode == 130:
         return None
     if r.returncode not in (0, 1):
         raise RuntimeError(f"fzf review failed (exit {r.returncode})")
-    lines = r.stdout.split("\n")
+    lines = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
     if len(lines) < 2 or not re.fullmatch(r"(?:add|save)-\d+", lines[1]):
         return None
     query, action, *picked = lines
@@ -295,22 +299,15 @@ def decide(items: list[dict], chosen: list[dict], hashes: list[str] = ()) -> dic
     return hide
 
 
-TERMINALS = [["kitty", "--title", "Anonymizer", "-o", "confirm_os_window_close=0"], ["alacritty", "--title", "Anonymizer", "-e"], ["foot"], ["xterm", "-e"]]
-
-
 def window(items: list[dict] | dict, env: dict[str, str]) -> list[dict] | None:
     """The same list in a window of its own, because the CLI owns the terminal. None if the user closed it."""
-    terminal = next((t for t in TERMINALS if shutil.which(t[0])), None)
-    if not terminal:
-        raise RuntimeError("no terminal for the question")
-    with tempfile.TemporaryDirectory(prefix="anon-", dir="/dev/shm" if os.path.isdir("/dev/shm") else None) as d:
+    with tempfile.TemporaryDirectory(prefix="anon-", dir=system.MEMORY) as d:
         path = Path(d, "ask.json")
         path.write_text(json.dumps(items))
-        proc = subprocess.run([*terminal, sys.executable, "-I", "-m", "anonymizer.cli", "pick", str(path)], env=env,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        end = system.run_in_window([sys.executable, "-I", "-m", "anonymizer.cli", "pick", str(path)], env, Path(d))
         answer = Path(d, "answer.json")
         if not answer.exists():
-            raise RuntimeError(f"review window failed or closed (exit {proc.returncode})")
+            raise RuntimeError(f"review window failed or closed ({end})")
         got = json.loads(answer.read_text())
     return got
 
@@ -322,15 +319,22 @@ def previewer(env):
     return preview
 
 
+def _show(text: bytes) -> bool:
+    """A pager. Windows has no less, so the bundled fzf shows the lines there."""
+    if WINDOWS:
+        lines = subprocess.run([str(FZF), "--disabled", "--no-sort", "--layout=reverse", "--wrap", "--prompt=> ", "--header=Arrows and Page Down = scroll   q = done",
+                                "--bind=q:accept,enter:accept"], input=text, stdout=subprocess.DEVNULL, env=_fzf_env())
+        return lines.returncode in (0, 1)
+    return not subprocess.run(["less", "-FX"], input=text, env={"PATH": os.environ["PATH"], "TERM": os.environ.get("TERM", "xterm"),
+                                                                "LESSSECURE": "1", "LESSHISTFILE": "-"}).returncode
+
+
 def answer_window(path: Path) -> int:
     """Runs inside that window."""
     items = json.loads(path.read_text())
     if isinstance(items, dict):
         print("Final request body. Scroll to review, then press q to leave the viewer.", flush=True)
-        pager = subprocess.run(["less", "-FX"], input=json.dumps(items["preview"], indent=2, ensure_ascii=False).encode("utf-8","backslashreplace").decode(),
-                               text=True, env={"PATH": os.environ["PATH"], "TERM": os.environ.get("TERM", "xterm"),
-                                               "LESSSECURE": "1", "LESSHISTFILE": "-"})
-        if pager.returncode or input("Type SEND to approve this request: ") != "SEND":
+        if not _show(json.dumps(items["preview"], indent=2, ensure_ascii=False).encode("utf-8", "backslashreplace")) or input("Type SEND to approve this request: ") != "SEND":
             chosen = None
         else:
             chosen = []
@@ -339,6 +343,7 @@ def answer_window(path: Path) -> int:
     part = path.with_name("answer.tmp")
     part.write_text(json.dumps(chosen))
     part.rename(path.with_name("answer.json"))
+    system.close_window()
     return 0
 
 
@@ -376,7 +381,7 @@ def scan(engine: Engine, targets: list[Path], key: bytes, say, again: bool = Fal
     for t in targets:
         if not t.exists():
             raise SystemExit(f"[anon] {t} does not exist")
-        if t.resolve() in (Path.home(), Path("/")):
+        if t.resolve() in (Path.home().resolve(), Path(t.resolve().anchor)):
             raise SystemExit("[anon] choose the folder with the documents, not the whole home folder")
     store = load()
     files, other = find_files(targets)

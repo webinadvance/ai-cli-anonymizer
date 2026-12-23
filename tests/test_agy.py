@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import unittest
 
 from anonymizer.agy import scan, restore, command, Blocked
@@ -76,7 +77,8 @@ class AgyTests(unittest.TestCase):
             folder.rmdir()
             target = proxy.save_request({"contents": []})
             self.assertEqual(json.loads(target.read_text()), {"contents": []})
-            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+            if os.name == "posix":
+                self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
 
     def test_tools_secret_and_thought_signature(self):
         body = {

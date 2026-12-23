@@ -139,12 +139,16 @@ def is_weak(span: Span, value: str) -> bool:
 LOCAL_TOOLS = {"Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "Glob", "Grep", "LSP", "TodoWrite", "TaskCreate",
                "TaskUpdate", "TaskGet", "TaskList", "TaskStop", "Agent", "Task", "AskUserQuestion", "ExitPlanMode",
                "EnterWorktree", "ExitWorktree", "Skill", "StructuredOutput", "SubagentHandback", "ReportFindings"}
-SHELL_TOOLS = {"Bash", "Monitor"}
+SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}
 _NETWORK = re.compile(
     r"\b(?:smtplib|ftplib|poplib|imaplib|telnetlib|paramiko|asyncssh|websockets?|http\.client|send-email|lftp|mosh|whois|ngrok|axios|curl|wget|aria2c|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|ftp|rsync|rclone|https?|xh|gh|glab|dig|nslookup|host|"
     r"ping|mail|mutt|sendmail|msmtp|aws|gcloud|gsutil|az|requests|urllib|httpx|aiohttp|socket|fetch|push|publish|upload)\b"
     r"(?!\.(?:txt|md|pdf|csv|tsv|log|docx?|odt|xlsx?|ods|eml|html?|json(?!\()|xml|ya?ml|toml|ini|db|sqlite3?)\b|/\w)"  # a document's or folder's name; upload.py may well upload
-    r"|://|/dev/(?:tcp|udp)/|\bopenssl\s+s_client")
+    r"|://|/dev/(?:tcp|udp)/|\bopenssl\s+s_client"
+    # PowerShell, .NET and a file on another Windows computer
+    r"|(?i:\b(?:iwr|irm|invoke-(?:webrequest|restmethod|command)|start-bitstransfer|bitsadmin|certutil|send-mailmessage|test-(?:net)?connection|"
+    r"(?:new|enter)-pssession|new-psdrive|net\s+use|webclient|httpclient|tcpclient|udpclient|smtpclient|net\.(?:web|http|sockets|mail|ftp)\w*)\b"
+    r"|(?<![\w\\])\\\\[\w.-]+\\[\w$])")
 
 
 def _strings(node) -> str:

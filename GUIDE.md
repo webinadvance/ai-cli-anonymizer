@@ -1,12 +1,14 @@
 # Usage and privacy guide
 
-Local pseudonymization for Claude Code and agy on Linux. A local proxy replaces sensitive text with stable placeholders before forwarding supported model requests. It restores values in replies and selected local tool arguments.
+Local pseudonymization for Claude Code and agy on Linux, macOS and Windows. A local proxy replaces sensitive text with stable placeholders before forwarding supported model requests. It restores values in replies and selected local tool arguments.
 
 **Beta.** The CLI still uses a remote model. Detection can miss data or mask too much. Only requests routed through the proxy are checked. Start with synthetic data, especially after updating a client. agy support is experimental.
 
 ## Install
 
-Use Linux on x86_64 or aarch64, [uv](https://docs.astral.sh/uv/), and an authenticated Claude Code or agy CLI. Install Poppler utilities and Tesseract for documents. Interactive review opens a window, so it needs a graphical session and one of Kitty, Alacritty, foot or xterm. Preview uses less.
+Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM, with [uv](https://docs.astral.sh/uv/) and an authenticated Claude Code or agy CLI. Install Poppler utilities and Tesseract for documents. The [README](README.md#quick-start) has the command for each system.
+
+Interactive review opens a window, so it needs a graphical session and does not work over SSH. Linux needs one of Kitty, Alacritty, foot or xterm, and less for the preview. macOS opens Terminal. Windows opens a console window. Inside WSL, follow the Linux steps.
 
 ```sh
 uv tool install git+https://github.com/webinadvance/ai-cli-anonymizer
@@ -19,8 +21,10 @@ anon setup
 |---|---|
 | Update | `uv tool upgrade ai-cli-anonymizer`, then `anon setup` |
 | Uninstall | `uv tool uninstall ai-cli-anonymizer` |
-| Delete the models | `rm -r ~/.local/share/ai-cli-anonymizer` |
-| Delete saved choices and logs | `rm -r ~/.local/share/cli-anonymizer` |
+| Delete the models | Delete the folder `ai-cli-anonymizer` in the data folder |
+| Delete saved choices and logs | Delete the folder `cli-anonymizer` in the data folder |
+
+The data folder is `~/.local/share` on Linux and macOS and `%LOCALAPPDATA%` on Windows. `XDG_DATA_HOME` overrides it.
 
 Close running sessions before you update.
 
@@ -60,9 +64,13 @@ The proxy connects directly to the provider. HTTP proxy variables are ignored an
 
 During agy sessions direct web access is blocked, so MCP servers and commands that need the network fail. Servers started with npx or uvx can delay the first request by a minute.
 
+While a review window or a PDF is open, its text is in a private temporary file. Linux keeps it in memory, macOS and Windows on disk until the window closes or the file is read.
+
+On Windows the PowerShell tool is checked like Bash. If a command is too intricate to insert a value safely, the placeholder stays in it. If npm installed Claude Code, the launcher starts its claude.exe directly.
+
 Shell commands receive real non-secret values unless they look like network use. That check knows common tools only, so read commands before you approve them.
 
-State lives in `$XDG_DATA_HOME/cli-anonymizer` or `~/.local/share/cli-anonymizer`. Models live beside it in `ai-cli-anonymizer/models`. The SQLite cache stores keyed hashes and span metadata. Saved choices are encrypted on write. Anyone with both `known.json` and the adjacent `key` can read them. Keep both when moving an installation.
+State lives in `cli-anonymizer` in the data folder. Models live beside it in `ai-cli-anonymizer/models`. The SQLite cache stores keyed hashes and span metadata. Saved choices are encrypted on write. Anyone with both `known.json` and the adjacent `key` can read them. Keep both when moving an installation.
 
 ## Optional integrations
 
@@ -80,11 +88,14 @@ agy mcp add gmail-local -- "$HOME/.local/share/gmail-readonly-mcp/.venv/bin/pyth
 git clone https://github.com/webinadvance/ai-cli-anonymizer.git
 cd ai-cli-anonymizer
 uv sync --locked --python 3.12
-.venv/bin/anon setup
-.venv/bin/python -m unittest discover
-.venv/bin/python -m bench.requests
-.venv/bin/python -m bench.run --extended
+uv run anon setup
+uv run python -m unittest discover
+uv run python -m bench.requests
+uv run python -m bench.run --extended
+uv run python -m bench.offline
 ```
+
+`bench.offline` runs the installed Claude Code against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ANON_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models and `bench.offline` for releases and on request.
 
 The request benchmark checks both adapters locally. It covers 27 original cases and 200 template variations. It checks full reconstruction and reports extra masking, including a known Italian nickname false positive. This is a regression suite, not an estimate of real-world accuracy. CI downloads OCR data only. The optional `bench.e2e` harness runs live Claude sessions and may incur costs.
 

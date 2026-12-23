@@ -45,3 +45,43 @@ def quote(command: str, position: int, value: str) -> str | None:
     if value.startswith("~/"):
         return "~/" + shlex.quote(value[2:])
     return shlex.quote(value)
+
+
+_HERE = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)(?=\n\1@|\Z)", re.S)
+_SINGLE, _DOUBLE = "'\u2018\u2019\u201a\u201b", '"\u201c\u201d\u201e'  # PowerShell takes typographic quotes for quotes
+
+
+def powershell_quote(command: str, position: int, value: str) -> str | None:
+    """The same for PowerShell. None: too intricate to be sure, so the placeholder stays."""
+    safe = re.fullmatch(r"[\w+=:./\\-]+", value)
+    if safe or "\n" in value or "\r" in value or re.search(
+            r"(?i)\$\(|--%|<#|(?<![\w.-])(?:iex|invoke-expression|cmd|powershell|pwsh|bash|sh|wsl|ssh|start-process|saps)(?:\.exe)?(?![\w.-])", command):
+        return value if safe else None
+    for m in _HERE.finditer(command):
+        if m.start(2) <= position < m.end(2):
+            return value if m[1] == "'" else re.sub(r"([`$])", r"`\1", value)
+    for m in reversed(list(_HERE.finditer(command[:position]))):
+        command = command[:m.start()] + "x" * len(m[0]) + command[m.end():].replace(m[1] + "@", "xx", 1)
+    state, i = "", 0
+    while i < position:
+        c = command[i]
+        if state:
+            state = "" if c in state else state
+            i += c == "`" and state == _DOUBLE
+        elif c == "`":
+            i += 1
+        elif c in _SINGLE:
+            state = _SINGLE
+        elif c in _DOUBLE:
+            state = _DOUBLE
+        elif c == "#" and (i == 0 or command[i - 1].isspace() or command[i - 1] in ";|&(){}"):
+            end = command.find("\n", i)
+            if end < 0 or end >= position:
+                return value  # inside a comment
+            i = end
+        i += 1
+    if state == _SINGLE:
+        return re.sub(f"([{_SINGLE}])", r"\1\1", value)
+    if state == _DOUBLE:
+        return re.sub(f"([`${_DOUBLE}])", r"`\1", value)
+    return re.sub(r"([^\w./\\:-])", r"`\1", value)

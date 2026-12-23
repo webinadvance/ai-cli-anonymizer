@@ -53,13 +53,23 @@ Same interface, same commands, same login. You type real names and get real name
 
 ## Quick start
 
-Linux on x86_64 or aarch64, with [uv](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in [Claude Code](https://code.claude.com/docs) or agy. The review window needs a graphical session and kitty, alacritty, foot or xterm. PDFs and images need Poppler and Tesseract. `anon setup` tells you what is missing.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, and a signed-in [Claude Code](https://code.claude.com/docs) or agy. PDFs and images also need Poppler and Tesseract:
+
+| System | Document tools | Review window |
+|---|---|---|
+| Linux, x86_64 or aarch64 | `sudo apt install poppler-utils tesseract-ocr` | kitty, alacritty, foot or xterm |
+| macOS, Apple silicon | `brew install poppler tesseract` | Terminal |
+| Windows, x64 or ARM | `winget install oschwartz10612.Poppler`<br>`winget install tesseract-ocr.tesseract` | built in |
+
+Then, in any terminal:
 
 ```sh
 uv tool install git+https://github.com/webinadvance/ai-cli-anonymizer
 anon setup     # downloads about 1.9 GB of models, once
 anon claude
 ```
+
+`anon setup` tells you what is missing. Intel Macs are not supported, because PyTorch and ONNX Runtime no longer ship for them.
 
 To update, run `uv tool upgrade ai-cli-anonymizer`, then `anon setup`. Your models and saved choices stay.
 
@@ -68,7 +78,7 @@ To update, run `uv tool upgrade ai-cli-anonymizer`, then `anon setup`. Your mode
 | Command | What it does |
 |---|---|
 | `anon claude` | Claude Code with masking and review |
-| `anon agy` | The same for Antigravity CLI (experimental) |
+| `anon agy` | The same for Antigravity CLI (experimental, tried on Linux only) |
 | `anon claude --no-review` | Masks automatically and never asks |
 | `anon claude --anon-strict` | Also masks dates, places and partial names |
 | `anon scan ./documents` | Choose what to hide before you start |

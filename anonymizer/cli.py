@@ -8,7 +8,7 @@ Runs one CLI session through the local anonymizer. Doubtful values are shown to 
   --anon-images  send images and PDFs as they are, unchecked (normally only their anonymized text is sent)
   --anon-log     keep a copy of every request with conversation content as sent, to see what the provider gets
   --anon-gmail   enable a configured local Gmail MCP server
-  --anon-type    restore non-secret values for typing in matching Hyprland windows
+  --anon-type    restore non-secret values for typing in matching Hyprland windows (Linux)
   --anon-preview  approve the final JSON of each model request in a local window
 
 anon setup       Download the models, or check them after an update.
@@ -31,27 +31,26 @@ import threading
 import time
 from pathlib import Path
 
-from . import MODELS
+from . import MODELS, WINDOWS, system
 from .engine import STATE, Engine, SpanCache, load_key
 
 # These upload local files or start remote work without going through the proxy.
 DENIED_TOOLS = ["Artifact", "RemoteTrigger", "ShareOnboardingGuide", "SendUserFile", "PushNotification", "SendFeedback",
                 "mcp__claude-in-chrome",  # may reach the browser through a relay of the provider
                 # Other cloud assistants read the files themselves and would send them out as they are.
-                "Bash(codex:*)", "Bash(agy:*)", "Bash(gemini:*)", "Bash(opencode:*)", "Bash(claude:*)"]
+                *(f"{shell}({cli}:*)" for shell in ("Bash", "PowerShell") for cli in ("codex", "agy", "gemini", "opencode", "claude"))]
 OTHER_PROVIDERS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
                    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE"]
 
 
 # claude.ai connectors run on Anthropic's servers, so what they read would pass there before it is anonymized.
 # They are off in these sessions; this Gmail tool runs on this computer instead. Reading is free; sending and trashing ask first.
-GMAIL = Path.home() / ".local/bin/gmail-readonly-mcp"
+GMAIL = Path.home() / ".local/bin" / ("gmail-readonly-mcp.exe" if WINDOWS else "gmail-readonly-mcp")
 GMAIL_READ = [f"mcp__gmail-local__gmail_{x}" for x in ("list_labels", "search_messages", "get_message", "get_thread")]
 GMAIL_ASK = [f"mcp__gmail-local__gmail_{x}" for x in ("send_message", "trash_messages")]  # asks every time
 GMAIL_DENY = ["mcp__gmail-local__gmail_mark_read"]
 
 REMOTE_FLAGS = {"--cloud", "--remote", "--teleport", "--remote-control", "--rc", "--environment"}
-MANAGED = [Path("/etc/claude-code/managed-settings.json"), Path.home() / ".claude/remote-settings.json"]
 
 
 def say(text: str) -> None:
@@ -78,7 +77,7 @@ def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: 
 
 
 def load_engine() -> tuple[Engine, bytes]:
-    if not all((MODELS / f).exists() for f in ("rizzo/model.onnx", "gliner/model.safetensors", "ocr/osd.traineddata", "fzf")):
+    if not all((MODELS / f).exists() for f in ("rizzo/model.onnx", "gliner/model.safetensors", "ocr/osd.traineddata", "fzf.exe" if WINDOWS else "fzf")):
         raise SystemExit("[anon] setup is not complete. Run: anon setup")
     say("loading Rizzo and GLiNER...")
     import logging
@@ -97,6 +96,8 @@ def main() -> int:
     if unknown := [a for a in sys.argv[1:] if a.startswith("--anon") and a not in flags and a.split("=")[0] != "--anon-scan"]:
         raise SystemExit(f"[anon] unknown option {unknown[0]}. See anon --help")
     clean_env = dict(os.environ)  # the detectors switch some libraries offline; the CLI must not inherit that
+    # Otherwise Windows would start a claude.exe or tesseract.exe that lies in the project folder.
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
     if not args or args[0] in ("-h", "--help"):
         print(__doc__)
         return 0 if args else 2
@@ -121,12 +122,18 @@ def main() -> int:
         raise SystemExit(f"[anon] {name} is not supported yet, only claude and agy")
     if remote := [a for a in rest if a.split("=")[0] in REMOTE_FLAGS]:
         raise SystemExit(f"[anon] {remote[0]} runs outside this computer, so it cannot be anonymized")
-    for path in MANAGED + sorted(Path("/etc/claude-code/managed-settings.d").glob("*.json")):
-        if name == "claude" and path.exists() and re.search(r"ANTHROPIC_|CLAUDE_CODE_USE_", path.read_text()):
-            raise SystemExit(f"[anon] {path} controls the provider and would override the anonymizer")
+    for where, text in system.managed_settings() if name == "claude" else ():
+        if re.search(r"ANTHROPIC_|CLAUDE_CODE_USE_", text):
+            raise SystemExit(f"[anon] {where} controls the provider and would override the anonymizer")
     binary = shutil.which(name)
     if not binary:
         raise SystemExit(f"[anon] {name} not found")
+    native = Path(binary).parent / "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+    if WINDOWS and name == "claude" and native.is_file():
+        binary = str(native)  # npm puts a batch file in front of it
+    if WINDOWS and binary.lower().endswith((".cmd", ".bat")) and any(re.search(r'[&|<>^%!"\r\n]', a) for a in rest):
+        # cmd.exe would run part of such an argument as a command.
+        raise SystemExit(f"[anon] {binary} is a batch file and cannot take these arguments safely. Install the native {name}, or type the prompt in the session")
     if name == "claude" and (used := [v for v in OTHER_PROVIDERS if os.environ.get(v, "").lower() not in ("", "0", "false", "no")]):
         raise SystemExit(f"[anon] {used[0]} is set: that provider would bypass the anonymizer")
     if name == "claude" and os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/") not in ("", "https://api.anthropic.com"):
@@ -139,15 +146,15 @@ def main() -> int:
         raise SystemExit("[anon] install gmail-readonly-mcp in ~/.local/bin first")
     if "--anon-type" in options and "--anon-images" in options:
         raise SystemExit("[anon] typing requires local image conversion")
+    if "--anon-type" in options and (WINDOWS or system.MACOS):
+        raise SystemExit("[anon] --anon-type works with Hyprland on Linux only")
     review = "--no-review" not in options
     if "--anon-strict" in options and not review:
         raise SystemExit("[anon] strict mode needs the review, so it cannot be combined with --no-review")
     if review or "--anon-preview" in options:
-        if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
-            raise SystemExit("[anon] review needs a graphical session. Use --no-review to mask automatically without questions")
-        if not any(shutil.which(t[0]) for t in scan.TERMINALS):
-            raise SystemExit("[anon] install kitty, alacritty, foot or xterm for review, or use --no-review")
-        if "--anon-preview" in options and not shutil.which("less"):
+        if problem := system.window_problem():
+            raise SystemExit(f"[anon] {problem}. Use --no-review to mask automatically without questions")
+        if "--anon-preview" in options and not WINDOWS and not shutil.which("less"):
             raise SystemExit("[anon] install less for preview")
     if name == "agy":
         from . import agy
@@ -173,6 +180,8 @@ def main() -> int:
         say("strict privacy enabled")
     if to_scan and not scan.scan(engine, [Path(x).expanduser() for x in to_scan], key, say):
         return 1
+    if " " in Path.home().name:  # a full name, as Windows likes to call home folders
+        engine.hide_always({Path.home().name: "USERNAME"})
     if hide := scan.load()["hide"]:
         engine.hide_always(hide)
         say(f"{len(hide)} saved choices loaded for this session")
@@ -220,8 +229,8 @@ def main() -> int:
     # The terminal sends Ctrl-C to both processes; only the CLI should react to it.
     signal.signal(signal.SIGINT, lambda *_: None)
     child = subprocess.Popen(command, env={**clean_env, **env})
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda s, _: child.send_signal(s))
+    for sig in (signal.SIGTERM, signal.SIGBREAK if WINDOWS else signal.SIGHUP):
+        signal.signal(sig, lambda s, _: child.terminate() if WINDOWS else child.send_signal(s))
     try:
         code = child.wait()
     finally:
@@ -235,10 +244,13 @@ def main() -> int:
         say("WARNING: no model requests checked. Do not use sensitive data.")
     hidden = engine.stats()
     say(f"hidden in this session: {', '.join(f'{n} {k}' for k, n in sorted(hidden.items())) or 'nothing'}")
+    if WINDOWS:  # such as 0xC000013A after Ctrl-C, which does not fit in the signed number of os._exit
+        return code - 2 ** 32 if code >= 2 ** 31 else code
     return code if code >= 0 else 128 - code
 
 
 def run() -> None:
+    system.prepare()
     code = main()
     sys.stdout.flush()
     os._exit(code)  # do not wait for a scan nobody needs any more

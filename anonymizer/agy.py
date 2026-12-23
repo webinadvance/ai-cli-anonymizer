@@ -7,6 +7,7 @@ import re
 import secrets
 import time
 from contextlib import nullcontext
+from pathlib import Path
 
 import aiohttp
 from aiohttp import web
@@ -218,7 +219,7 @@ def _restore_call(engine, name, args):
         def absolute(k, v):
             if not isinstance(v, str) or not (k.endswith("Path") or k in ("TargetFile", "SearchDirectory")):
                 return v
-            v = os.path.expanduser(v) if v.startswith("~/") else v
+            v = str(Path.home() / v[2:]) if v.startswith("~/") else v
             return os.path.abspath(v) if v != args.get(k) and not os.path.isabs(v) else v
         full = {k: absolute(k, v) for k, v in shown.items()}
         if full != shown:
@@ -356,7 +357,7 @@ class AgyProxy(Proxy):
                         self.log(has_tier=bool(info.get("currentTier") or info.get("paidTier")),
                                  ineligible_count=len(info.get("ineligibleTiers") or []))
                     return web.Response(status=up.status, headers=headers, body=raw_reply)
-                with (target.with_suffix(".reply.txt").open("w", buffering=1) if target else nullcontext()) as copy:
+                with (target.with_suffix(".reply.txt").open("w", buffering=1, encoding="utf-8", newline="\n") if target else nullcontext()) as copy:
                     if up.content_type != "text/event-stream":
                         result = await up.json(content_type=None)
                         if copy:

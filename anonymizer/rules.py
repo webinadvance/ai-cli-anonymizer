@@ -180,7 +180,8 @@ RULES = [
     ("USERNAME", re.compile(r"(?i)\b(?:github\.com|gitlab\.com|bitbucket\.org|x\.com|twitter\.com|instagram\.com|facebook\.com|tiktok\.com|t\.me|"
                             r"linkedin\.com/in|medium\.com|dev\.to)/@?([\w.-]{2,60}[\w-])/?(?![\w/.-]*[\w/])"), 1,
      lambda s: s.lower() not in {"features", "pricing", "login", "settings", "marketplace", "about", "explore", "anthropics", "orgs", "topics"}),
-    ("USERNAME", re.compile(r"(?:/home/|/Users/|[A-Za-z]:\\Users\\)([\w.-]+)"), 1,
+    # A Windows home folder is often a full name with spaces. In JSON its backslashes are doubled.
+    ("USERNAME", re.compile(r"(?:/home/|/Users/|[A-Za-z]:\\{1,4}Users\\{1,4})([^\W\d_][\w.'-]*(?: [A-ZÀ-Þ][\w.'-]*){1,3}(?=[\\/])|[\w.-]+)"), 1,
      lambda s: s.lower() not in {"user", "username", "shared", "public"}),
 ]
 

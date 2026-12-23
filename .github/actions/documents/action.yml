@@ -1,0 +1,22 @@
+name: Document tools
+description: Installs Poppler and Tesseract as the README says
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr pango1.0-tools fonts-dejavu-core xvfb xterm
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: brew install poppler tesseract
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        if (Get-Command winget -ErrorAction Ignore) {
+          winget install oschwartz10612.Poppler --accept-source-agreements --accept-package-agreements --disable-interactivity
+          winget install tesseract-ocr.tesseract --accept-source-agreements --accept-package-agreements --disable-interactivity
+        } else {
+          choco install -y --no-progress poppler tesseract
+        }
+        # What a new terminal would see.
+        'User', 'Machine' | ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) -split ';' } | Where-Object { $_ -match 'poppler|WinGet|chocolatey' } >> $env:GITHUB_PATH

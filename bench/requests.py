@@ -1,4 +1,5 @@
 """Offline regression and timing check of assembled requests, without provider traffic."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from statistics import median
 from time import perf_counter
@@ -36,8 +37,10 @@ def score(doc, sent, engine):
 def check(detectors, client):
     docs = corpus.extended()
     first, repeat, misses, extras = [], [], set(), set()
+    pool = ThreadPoolExecutor(len(detectors))  # one for all: on Windows, PyTorch keeps memory for every thread it has met
     for doc in docs:
         engine = Engine(detectors, b"x" * 32)
+        engine.pool = pool
         for timings in (first, repeat):
             start = perf_counter()
             if client == "claude":
@@ -53,7 +56,7 @@ def check(detectors, client):
             if result["leaks"]:
                 misses.add(doc.name)
             extras.update((doc.name, value) for value in result["extra"])
-        engine.pool.shutdown()
+    pool.shutdown()
     print(f"{client} {len(docs)} documents, median first {median(first):.2f} ms, repeated {median(repeat):.2f} ms")
     print("Incomplete masking:", sorted(misses))
     print("Extra masking:", sorted(extras))

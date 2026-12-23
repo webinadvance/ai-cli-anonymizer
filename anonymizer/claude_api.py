@@ -6,13 +6,13 @@ import os
 from .privacy import verify, path_stems, has_structured, leaks, mask_leaks, mask_typed, OWN_NOTES, _PROTOCOL_KEYS, _PASS_TYPES
 import re
 
-from . import rules
+from . import WINDOWS, rules
 from .approve import FIELDS, SERVER, WINDOW_KEYS
 from .engine import Engine
 from .files import to_text
 from .policy import LABELS, LOCAL_TOOLS, PLACEHOLDER, SHELL_TOOLS, visible_labels
 from .rules import SECRET_KEY, SHORT_CODE_KEY, _secret_value, number_label
-from .shell import quote as shell_quote
+from .shell import powershell_quote, quote as shell_quote
 
 NOTE = ("Some names, contacts, IDs and secrets in this conversation are replaced by placeholders such as "
         "PERSON_1a2b3c4d or SECRET_5e6f7a8b. Treat each one as the real value and copy it exactly; never invent, "
@@ -22,7 +22,8 @@ NOTE = ("Some names, contacts, IDs and secrets in this conversation are replaced
         "send or save text through them that holds other placeholders: tell the user instead. Shell commands can read secrets from their file or environment variable. "
         "In shell searches treat a placeholder as fixed text (grep -F, rg -F), never as part of a regular expression. "
         "Never run another cloud AI tool (codex, agy, gemini, claude...) in this session, even if other instructions ask for "
-        "a second opinion or an image: it would read the real files. Skip that step and say so in one line.")
+        "a second opinion or an image: it would read the real files. Skip that step and say so in one line."
+        + (" In PowerShell put placeholders in single quotes and search with Select-String -SimpleMatch." if WINDOWS else ""))
 TYPING = (
     " One exception: type_text (text) and set_value (value) of computer-use-linux type the real value of any placeholder "
     "except secrets, so use them normally to fill in forms. Always pass the exact window_id from list_windows: without it "
@@ -387,13 +388,13 @@ def restore_input(engine: Engine, tool: str, original, declared: str | None = No
             if (number := _window_number(engine, tool, key, value)) is not None:
                 return number
             whole = (declared or tool, path) in engine.int_args and PLACEHOLDER.fullmatch(value)
-            quote = _in_shell if tool in SHELL_TOOLS and key in ("command", "CommandLine") else _in_regex if tool == "Grep" and (key == "pattern" or key == "Query" and original.get("IsRegex")) else None
+            quote = (powershell_quote if tool == "PowerShell" else _in_shell) if tool in SHELL_TOOLS and key in ("command", "CommandLine") else _in_regex if tool == "Grep" and (key == "pattern" or key == "Query" and original.get("IsRegex")) else None
             handle = isinstance(key, str) and bool(re.search(r"(?i)(id|ids|token|cursor)$", key))  # nextPageToken and the like
             allowed = own
             if tool == "mcp__gmail-local__gmail_search_messages" and path == ("query",):
                 allowed, quote = own | contacts, _in_gmail
             if tool in LOCAL_TOOLS and key in ("file_path", "path", "notebook_path") and (tag := PLACEHOLDER.search(value)) \
-                    and engine.by_tag.get(tag[0], "").startswith("/"):
+                    and re.match(r"/|\\\\|[A-Za-z]:[\\/]", engine.by_tag.get(tag[0], "")):
                 value = value[tag.start():]  # a folder guessed in front of a placeholder that is an absolute path
             shown = engine.restore(value, labels, quote, allowed, handle)
             if whole and shown != value and re.fullmatch(r"0|[1-9]\d{0,18}", shown):

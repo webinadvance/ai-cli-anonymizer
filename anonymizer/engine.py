@@ -15,11 +15,11 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import MODELS, rules, privacy
+from . import DATA, MODELS, rules, privacy
 from .policy import LABELS, PLACEHOLDER, as_read, filter_spans, handle_of, is_weak, name_forms, spaced, standalone_tags
 from .spans import Span, merge
 
-STATE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "cli-anonymizer"
+STATE = DATA / "cli-anonymizer"
 
 
 def detector_version():

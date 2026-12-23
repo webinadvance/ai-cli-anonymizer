@@ -4,10 +4,13 @@ import os
 import platform
 import shutil
 import tarfile
+import zipfile
 from pathlib import Path
 from urllib.request import urlopen
 
+from . import MACOS, WINDOWS
 from . import MODELS as ROOT
+from .system import TERMINALS, tool
 
 HUB = {
     "rizzo": ("SoldaLabs/rizzo-pii-0.3B-onnx", "b81b088429b053ee0ff6a025980684eb56549aed", {
@@ -29,10 +32,19 @@ OCR = {
     "osd": "e19f2ae860792fdf372cf48d8ce70ae5da3c4052962fe22e9de1f680c374bb0e",
 }
 
-FZF = {  # machine: (name of the release, checksum of the program)
-    "x86_64": ("amd64", "b71cac8f7f4a3473ac3ede7fb69f4aceedef6e82743474b2698cc902fabac40b"),
-    "aarch64": ("arm64", "e518b2db27efcd3df8f6f893edb48ab8216be25d6ff228edc2b17793133f483e"),
+FZF = {  # system and machine: (name of the release, checksum of the program)
+    ("Linux", "x86_64"): ("linux_amd64.tar.gz", "b71cac8f7f4a3473ac3ede7fb69f4aceedef6e82743474b2698cc902fabac40b"),
+    ("Linux", "aarch64"): ("linux_arm64.tar.gz", "e518b2db27efcd3df8f6f893edb48ab8216be25d6ff228edc2b17793133f483e"),
+    ("Darwin", "arm64"): ("darwin_arm64.tar.gz", "602526a4477b41aadedb8673612ff128e0e4e698a949d3ac814a9bce3b62b9e0"),
+    ("Windows", "AMD64"): ("windows_amd64.zip", "8016ea8289e0aecfb46f77a6d6d5918ece1ced33626a271ad6e5f6b1c652956a"),
+    ("Windows", "ARM64"): ("windows_arm64.zip", "e25fbfc6e62988dae86c45b1c6c84b29264a20c98a5043e235a16c77414d4567"),
 }
+
+HINTS = """  macOS: brew install poppler tesseract""" if MACOS else """  winget install oschwartz10612.Poppler
+  winget install tesseract-ocr.tesseract
+  Then open a new terminal.""" if WINDOWS else """  Debian, Ubuntu: sudo apt install poppler-utils tesseract-ocr less
+  Fedora:         sudo dnf install poppler-utils tesseract less
+  Arch:           sudo pacman -S poppler tesseract less"""
 
 
 def valid(path, digest):
@@ -68,13 +80,10 @@ def fetch(url, part):
 
 
 def check_programs():
-    tools = ("tesseract", "pdfinfo", "pdftotext", "pdfimages", "pdftoppm", "less")
-    if missing := [t for t in tools if not shutil.which(t)]:
-        print(f"""Missing programs for documents or preview: {", ".join(missing)}
-  Debian, Ubuntu: sudo apt install poppler-utils tesseract-ocr less
-  Fedora:         sudo dnf install poppler-utils tesseract less
-  Arch:           sudo pacman -S poppler tesseract less""")
-    if not any(shutil.which(t) for t in ("kitty", "alacritty", "foot", "xterm")):
+    tools = ("tesseract", "pdfinfo", "pdftotext", "pdfimages", "pdftoppm", *([] if WINDOWS else ["less"]))
+    if missing := [t for t in tools if not tool(t)]:
+        print(f"Missing programs for documents or preview: {', '.join(missing)}\n{HINTS}")
+    if not (WINDOWS or MACOS) and not any(shutil.which(t[0]) for t in TERMINALS):
         print("The review window needs kitty, alacritty, foot or xterm. Install one, or start sessions with --no-review.")
     if not (shutil.which("claude") or shutil.which("agy")):
         print("Install Claude Code or agy and sign in before you start a session.")
@@ -97,23 +106,28 @@ def download_models(ocr_only=False):
                 "tessdata_best/e12c65a915945e4c28e237a9b52bc4a8f39a0cec")
 
         install(path, digest, lambda part: fetch(f"https://raw.githubusercontent.com/tesseract-ocr/{repo}/{path.name}", part))
-    if platform.machine() not in FZF:
-        raise SystemExit(f"Only x86_64 and aarch64 are supported, not {platform.machine()}")
-    arch, digest = FZF[platform.machine()]
+    build, digest = FZF[platform.system(), platform.machine()]
+    name = "fzf.exe" if WINDOWS else "fzf"
 
     def fzf(part):
-        archive = part.with_suffix(".tgz")
-        fetch(f"https://github.com/junegunn/fzf/releases/download/v0.60.0/fzf-0.60.0-linux_{arch}.tar.gz", archive)
-        with tarfile.open(archive) as tar:
-            part.write_bytes(tar.extractfile("fzf").read())
+        archive = part.with_suffix(".archive")
+        fetch(f"https://github.com/junegunn/fzf/releases/download/v0.60.0/fzf-0.60.0-{build}", archive)
+        if WINDOWS:
+            with zipfile.ZipFile(archive) as files:
+                part.write_bytes(files.read(name))
+        else:
+            with tarfile.open(archive) as tar:
+                part.write_bytes(tar.extractfile(name).read())
         part.chmod(0o755)
 
-    install(ROOT / "fzf", digest, fzf)
+    install(ROOT / name, digest, fzf)
 
 
 def main(args):
     if args not in ([], ["--ocr-only"]):
         raise SystemExit("Usage: anon setup")
+    if (platform.system(), platform.machine()) not in FZF:
+        raise SystemExit(f"{platform.system()} on {platform.machine()} is not supported")
     check_programs()
     print(f"Models: {ROOT} (about 1.9 GB, only missing files are downloaded)", flush=True)
     try:

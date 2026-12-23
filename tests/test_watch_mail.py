@@ -2,6 +2,7 @@ import io
 import json
 import re
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -27,6 +28,7 @@ class WatchTests(unittest.TestCase):
             b = Proxy(engine, bodies=root/"B")
             a.save_request(payload)
             b.save_request(payload)
+            time.sleep(0.05)  # the clock of Windows moves in steps of 16 ms
             output = io.StringIO()
             with redirect_stdout(output):
                 w = watch.Watch(root)

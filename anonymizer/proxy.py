@@ -74,7 +74,7 @@ class Proxy:
         candidates = set(PLACEHOLDER.findall(payload.decode()))
         with self.engine.lock:
             tags = sorted(t for t in candidates if t in self.engine.by_tag)
-        target.with_suffix(".meta").write_text(json.dumps({"route": route, "tags": tags}))
+        target.with_suffix(".meta").write_text(json.dumps({"route": route, "tags": tags}), encoding="utf-8")
         part = target.with_suffix(".tmp")
         part.write_bytes(payload)
         part.replace(target)
@@ -86,7 +86,7 @@ class Proxy:
         # Account/discovery calls have no model body. Record the endpoint only.
         path = target.with_suffix(".status") if target else self.bodies / f"call-{time.time_ns()}.status"
         try:
-            path.write_text(f"{route}  {status}\n")
+            path.write_text(f"{route}  {status}\n", encoding="utf-8")
         except OSError:
             self.log(failed="watch status")
 
@@ -173,7 +173,7 @@ class Proxy:
             if request.method == "POST" and up.content_type == "application/json":
                 message = json.loads(raw)
                 if REPLY_FILE in request and isinstance(message, dict):
-                    with request[REPLY_FILE].open("a") as copy:
+                    with request[REPLY_FILE].open("a", encoding="utf-8", newline="\n") as copy:
                         for block in message.get("content") or []:
                             copy.write(f"[{block.get('type')}] {block.get('name', '')} " + (block.get("text") or (
                                 json.dumps(block["input"], ensure_ascii=False) if "input" in block else "")) + "\n")
@@ -185,7 +185,7 @@ class Proxy:
         request[STARTED] = True
         restorer, buffer, last_write = StreamRestorer(self.engine, as_json), b"", time.monotonic()
         # The reply as the provider wrote it, placeholders included.
-        copy = request[REPLY_FILE].open("a", buffering=1) if REPLY_FILE in request else None
+        copy = request[REPLY_FILE].open("a", buffering=1, encoding="utf-8", newline="\n") if REPLY_FILE in request else None
         async def emit(event: bytes) -> None:
             nonlocal last_write
             data = b"\n".join(line[5:].strip() for line in event.split(b"\n") if line.startswith(b"data:"))

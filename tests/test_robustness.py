@@ -1,7 +1,6 @@
 """Failures seen outside the development machine: proxies, fast typing, long sessions. Invented data only."""
 import json
 import os
-import pty
 import select
 import tempfile
 import time
@@ -10,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from anonymizer import cli, files, privacy, scan
+from anonymizer import WINDOWS, cli, files, privacy, scan, system
 from anonymizer.claude_api import restore_input
 from anonymizer.engine import Engine, SpanCache, load_key
 
@@ -36,7 +35,8 @@ class RobustnessTests(unittest.TestCase):
             (["claude", "--no-review", "--anon-strict"], {}, "strict mode"),
         ]:
             with self.subTest(args), patch.object(cli.sys, "argv", ["anon", *args]), patch.dict(os.environ, env, clear=True), \
-                    patch.object(cli.shutil, "which", return_value="/mock"), patch.object(cli, "MANAGED", []), \
+                    patch.object(cli.shutil, "which", return_value="/mock"), patch.object(system, "managed_settings", return_value=[]), \
+                    patch.object(system, "WINDOWS", False), patch.object(system, "MACOS", False), \
                     self.assertRaisesRegex(SystemExit, reason):
                 cli.main()
 
@@ -44,8 +44,10 @@ class RobustnessTests(unittest.TestCase):
         with patch.object(cli, "MODELS", self.root), patch.object(cli, "say"), self.assertRaisesRegex(SystemExit, "setup"):
             cli.load_engine()
 
+    @unittest.skipIf(WINDOWS, "pseudo terminals are for Unix; test_system opens the real window")
     def test_enter_typed_early_does_not_drop_a_value(self):
         """The real fzf in a pseudo terminal: add a value and press Enter at once."""
+        import pty
         read, write = os.pipe()
         pid, terminal = pty.fork()
         if pid == 0:
@@ -120,7 +122,8 @@ class RobustnessTests(unittest.TestCase):
             keys = set(pool.map(lambda _: load_key(self.root / "state"), range(64)))
         self.assertEqual(len(keys), 1)
         self.assertEqual([p.name for p in (self.root / "state").iterdir()], ["key"])
-        self.assertEqual((self.root / "state/key").stat().st_mode & 0o777, 0o600)
+        if not WINDOWS:  # there the folder of the user is private
+            self.assertEqual((self.root / "state/key").stat().st_mode & 0o777, 0o600)
 
     def test_span_cache_is_bounded(self):
         with patch.object(SpanCache, "KEEP", 5), patch("anonymizer.engine.detector_version", return_value="v"):

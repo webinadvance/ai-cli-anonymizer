@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -125,7 +126,8 @@ class Tests(unittest.TestCase):
                 self.assertEqual([shown[0][v] for v in ("Este", "Esempio", "Testelli")], [False] * 3)
                 self.assertEqual(scan.load()["hide"], {"Testelli": "FILE NAME", "Anna Verdi": "PERSON"})
                 self.assertIn("Este", scan.load()["skip"])
-                self.assertEqual(store.stat().st_mode & 0o777, 0o600)
+                if os.name == "posix":
+                    self.assertEqual(store.stat().st_mode & 0o777, 0o600)
                 self.assertTrue(any("a.xyz" in s for s in said))
                 scan.scan(e, [folder], b"k" * 32, said.append)
                 self.assertEqual(len(shown), 1)  # nothing new: no list

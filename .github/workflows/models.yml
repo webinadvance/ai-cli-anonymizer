@@ -1,0 +1,40 @@
+# The real models and the real Claude Code with an invented provider. Slow, so only for releases and on request.
+name: Models
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-2025, windows-11-arm]
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - uses: ./.github/actions/documents
+      - run: npm install --global @anthropic-ai/claude-code@2.1.357
+      - run: uv sync --locked --python 3.12
+      - run: uv run --no-sync anon setup
+      - name: A whole session
+        run: uv run --no-sync python -m bench.offline
+      - name: A whole session with the review windows
+        if: ${{ !cancelled() }}
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} uv run --no-sync python -m bench.offline --review
+      - name: Masking of the test documents
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync python -m bench.requests

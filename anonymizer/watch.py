@@ -60,7 +60,10 @@ def show_request(path):
 
 def clear_logs():
     for path in [STATE / "sessions.log", STATE / "agy.log", *(STATE / "bodies").glob("*/*")]:
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except PermissionError:  # Windows keeps a file that a running session still writes
+            print(f"In use, not deleted: {path}")
 
 
 class Watch:
@@ -96,7 +99,7 @@ class Watch:
                     if path.suffix == ".json" and path.stem.isdigit():
                         show_request(path)
                     elif path.suffix == ".status":
-                        line = path.read_text()
+                        line = path.read_text(encoding="utf-8")
                         if not line.endswith("\n"):
                             self.modified.pop(folder, None)
                             continue

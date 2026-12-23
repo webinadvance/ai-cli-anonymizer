@@ -2,21 +2,35 @@ name: Tests
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025, windows-11-arm]
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      ANON_TEST_WINDOW: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr pango1.0-tools fonts-dejavu-core
+      - uses: ./.github/actions/documents
       - run: uv sync --locked --python 3.12
-      - run: .venv/bin/anon setup --ocr-only
-      - run: .venv/bin/python -m unittest discover
+      - run: uv run --no-sync anon setup --ocr-only
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} uv run --no-sync python -u -m unittest discover -v
+        timeout-minutes: 8
       - name: Install as a tool
         run: |
           uv tool install .
           cd /
-          anon --help
+          "$(uv tool dir --bin)/anon" --help

@@ -12,11 +12,14 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import MODELS
+from . import MACOS, MODELS, WINDOWS
+from .system import MEMORY, tool
 
 OCR_DATA = MODELS / "ocr"
 MAX_PAGES = 100
-_ENV = {"PATH": os.environ.get("PATH", "/usr/bin"), "LC_ALL": "C.UTF-8", "OMP_THREAD_LIMIT": "1"}
+_ENV = {"PATH": os.environ.get("PATH", "/usr/bin"), "LC_ALL": "en_US.UTF-8" if MACOS else "C.UTF-8", "OMP_THREAD_LIMIT": "1"}
+if WINDOWS:  # programs do not start without these
+    _ENV |= {k: os.environ[k] for k in ("SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
 _pool = ThreadPoolExecutor(8)
 _done: OrderedDict[bytes, str] = OrderedDict()  # the CLI sends the same file again on every turn
 _done_lock = threading.Lock()
@@ -28,7 +31,7 @@ class Unreadable(Exception):
 
 def _run(*cmd: str, timeout: int = 120, stdin: bytes | None = None) -> bytes:
     try:
-        r = subprocess.run(cmd, input=stdin, capture_output=True, timeout=timeout, env=_ENV)
+        r = subprocess.run([tool(cmd[0]) or cmd[0], *cmd[1:]], input=stdin, capture_output=True, timeout=timeout, env=_ENV)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Unreadable(f"{cmd[0]}: {type(e).__name__}") from None
     if r.returncode:
@@ -38,7 +41,7 @@ def _run(*cmd: str, timeout: int = 120, stdin: bytes | None = None) -> bytes:
 
 
 def _tidy(text: str) -> str:
-    text = re.sub(r"[ \t]+$", "", text.replace("\f", ""), flags=re.M)
+    text = re.sub(r"[ \t]+$", "", text.replace("\r\n", "\n").replace("\f", ""), flags=re.M)
     return re.sub(r"\n{3,}", "\n\n", text).strip("\n")
 
 
@@ -73,7 +76,7 @@ def _large_images(path: str) -> dict[int, int]:
 
 
 def pdf_text(data: bytes, *, require_complete=False) -> str:
-    with tempfile.TemporaryDirectory(prefix="anon-", dir="/dev/shm" if os.path.isdir("/dev/shm") else None) as d:
+    with tempfile.TemporaryDirectory(prefix="anon-", dir=MEMORY) as d:
         path = f"{d}/in.pdf"
         Path(path).write_bytes(data)
         info = _run("pdfinfo", path).decode("utf-8", "replace")

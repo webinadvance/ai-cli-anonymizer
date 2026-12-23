@@ -32,7 +32,7 @@ class Rizzo:
         import onnxruntime as ort
         from tokenizers import Tokenizer
 
-        cfg = json.loads((path / "config.json").read_text())
+        cfg = json.loads((path / "config.json").read_bytes())
         self.labels = [cfg["id2label"][str(i)] for i in range(len(cfg["id2label"]))]
         self.tok = Tokenizer.from_file(str(path / "tokenizer.json"))
         self.tok.no_truncation()

@@ -1,12 +1,12 @@
 [project]
 name = "ai-cli-anonymizer"
-version = "0.2.0"
+version = "0.3.0"
 description = "Masks private data on your computer before Claude Code or agy sends it to the model provider"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
-classifiers = ["Operating System :: POSIX :: Linux", "Development Status :: 4 - Beta"]
+classifiers = ["Operating System :: POSIX :: Linux", "Operating System :: MacOS", "Operating System :: Microsoft :: Windows", "Development Status :: 4 - Beta"]
 # Exact versions: installing as a tool does not use uv.lock, and other versions could detect differently.
 dependencies = [
     "gliner2[local]==2.2.0",

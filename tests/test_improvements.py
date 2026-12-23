@@ -50,7 +50,7 @@ class RegressionTests(unittest.TestCase):
                              [s for s in rules.detect(d.text) if s.label in rules.STRUCTURED])
 
     def test_scan_failure(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(scan, "load", return_value={"files": [], "hide": {}, "skip": []}), patch.object(scan.shutil, "which", return_value="fzf"):
+        with tempfile.TemporaryDirectory() as folder, patch.object(scan, "load", return_value={"files": [], "hide": {}, "skip": []}):
             bad = Path(folder, "bad.docx")
             bad.write_bytes(b"damaged")
             self.assertFalse(scan.scan(Engine([], b"k"*32), [bad], b"k"*32, lambda msg: None))
