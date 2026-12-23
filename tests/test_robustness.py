@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from anonymizer import cli, files, privacy, scan
+from anonymizer.claude_api import restore_input
 from anonymizer.engine import Engine, SpanCache, load_key
 
 
@@ -90,6 +91,14 @@ class RobustnessTests(unittest.TestCase):
                       {"functionCall": {"name": "t", "args": {"type": "fallback", "x": "a@example.test"}}}):
             with self.assertRaises(privacy.ResidualData):
                 privacy.verify({"messages": [{"content": [block]}]}, engine)
+
+    def test_folder_guessed_before_a_masked_absolute_path(self):
+        engine = Engine([], b"k" * 32)
+        tag = engine._tag("ID", "/srv/demo/work")
+        for path in (f"{tag}/a.txt", f"/home/demo/{tag}/a.txt"):
+            self.assertEqual(restore_input(engine, "Read", {"file_path": path}), {"file_path": "/srv/demo/work/a.txt"})
+        name = engine._tag("PERSON", "Example")
+        self.assertEqual(restore_input(engine, "Read", {"file_path": f"/srv/{name}.txt"}), {"file_path": "/srv/Example.txt"})
 
     def test_scan_reads_pictures_beside_text(self):
         def run(*cmd, **_):

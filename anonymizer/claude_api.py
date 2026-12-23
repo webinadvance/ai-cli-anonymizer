@@ -10,13 +10,14 @@ from . import rules
 from .approve import FIELDS, SERVER, WINDOW_KEYS
 from .engine import Engine
 from .files import to_text
-from .policy import LABELS, PLACEHOLDER, SHELL_TOOLS, visible_labels
+from .policy import LABELS, LOCAL_TOOLS, PLACEHOLDER, SHELL_TOOLS, visible_labels
 from .rules import SECRET_KEY, SHORT_CODE_KEY, _secret_value, number_label
 from .shell import quote as shell_quote
 
 NOTE = ("Some names, contacts, IDs and secrets in this conversation are replaced by placeholders such as "
         "PERSON_1a2b3c4d or SECRET_5e6f7a8b. Treat each one as the real value and copy it exactly; never invent, "
-        "shorten or explain them. File tools receive the real values. Shell commands never receive secrets, and "
+        "shorten or explain them. An ID can stand for a whole absolute path: use ID_1a2b3c4d/file.txt as it is, with nothing in front. "
+        "File tools receive the real values. Shell commands never receive secrets, and "
         "web tools never receive any real value. By default MCP tools receive only their own values. Do not "
         "send or save text through them that holds other placeholders: tell the user instead. Shell commands can read secrets from their file or environment variable. "
         "In shell searches treat a placeholder as fixed text (grep -F, rg -F), never as part of a regular expression. "
@@ -391,6 +392,9 @@ def restore_input(engine: Engine, tool: str, original, declared: str | None = No
             allowed = own
             if tool == "mcp__gmail-local__gmail_search_messages" and path == ("query",):
                 allowed, quote = own | contacts, _in_gmail
+            if tool in LOCAL_TOOLS and key in ("file_path", "path", "notebook_path") and (tag := PLACEHOLDER.search(value)) \
+                    and engine.by_tag.get(tag[0], "").startswith("/"):
+                value = value[tag.start():]  # a folder guessed in front of a placeholder that is an absolute path
             shown = engine.restore(value, labels, quote, allowed, handle)
             if whole and shown != value and re.fullmatch(r"0|[1-9]\d{0,18}", shown):
                 return int(shown)
