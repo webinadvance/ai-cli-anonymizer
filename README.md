@@ -2,9 +2,9 @@
 
 # AI CLI Anonimizer
 
-**Use cloud coding assistants without showing them your private data.**
+**Mask private data before it reaches your cloud coding assistant.**
 
-Keep using Claude Code and agy exactly as you do now. Just start them with `anon`.<br>
+Keep using Claude Code and agy (Antigravity CLI) as you do now. Just start them with `anon`.<br>
 The AI works with placeholders. You see the real values.
 
 [![Tests](https://github.com/webinadvance/ai-cli-anonimizer/actions/workflows/test.yml/badge.svg)](https://github.com/webinadvance/ai-cli-anonimizer/actions/workflows/test.yml)
@@ -45,15 +45,15 @@ Same interface, same commands, same login. You type real names and get real name
 | `IT60X0542811101000000123456` | `IBAN_78809f1b` |
 | `Blue-Harbor-42` | `SECRET_5afe6711` |
 
-- **Local detection.** Two small models and checksum rules run on your CPU.
-- **Transparent.** Replies and file edits contain your real values.
+- **Local detection.** Two models and a set of pattern rules run on your CPU.
+- **Transparent.** Real values are put back in replies and file edits.
 - **You decide.** A review window asks about uncertain values before anything is sent.
 - **Inspectable.** `anon watch` shows the complete model requests.
 - **Documents too.** Text is extracted locally from PDFs, scans and images, then masked.
 
 ## Quick start
 
-Linux on x86_64 or aarch64, with [uv](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in [Claude Code](https://code.claude.com/docs) or agy.
+Linux on x86_64 or aarch64, with [uv](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in [Claude Code](https://code.claude.com/docs) or agy. The review window needs a graphical session and kitty, alacritty, foot or xterm. PDFs and images need Poppler and Tesseract. Setup tells you what is missing.
 
 ```sh
 git clone https://github.com/webinadvance/ai-cli-anonimizer.git
@@ -67,6 +67,8 @@ Setup downloads about 1.9 GB of models, needs no sudo and offers to install the 
 anon claude --anon
 ```
 
+Without `--anon`, masking is automatic and no review window opens.
+
 ## Usage
 
 | Command | What it does |
@@ -78,7 +80,7 @@ anon claude --anon
 | `anon watch` | Show requests from sessions started with `--anon-log` |
 | `anon forget` | Remove a saved choice |
 
-Your usual Claude Code and agy options go at the end, as always. A few features that would bypass the proxy are off, such as claude.ai connectors and cloud sessions. See the [guide](GUIDE.md#what-changes-in-a-session).
+Add your usual Claude Code or agy options at the end. A few features that would bypass the proxy are off, such as claude.ai connectors and cloud sessions. See the [guide](GUIDE.md#what-changes-in-a-session).
 
 ## How it works
 
@@ -94,7 +96,7 @@ Your usual Claude Code and agy options go at the end, as always. A few features 
 
 - Only model requests that pass through the local proxy are checked.
 - `--anon-log` saves requests and replies as plain text on your computer.
-- Approved shell commands can receive real values that are not secrets.
+- Shell commands can receive real values that are not secrets. Read them before you approve.
 
 More in the [privacy guide](GUIDE.md).
 
