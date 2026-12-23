@@ -19,10 +19,10 @@ The AI works with placeholders. You see the real values.
 
 ## Nothing new to learn
 
-```diff
-- claude
-+ anon claude --anon
-```
+| Instead of | Type |
+|---|---|
+| `claude` | `anon claude --anon` |
+| `agy` | `anon agy --anon` |
 
 Same interface, same commands, same login. You type real names and get real names back. Masking happens in between, and a window opens only when the tool is unsure about a value.
 
