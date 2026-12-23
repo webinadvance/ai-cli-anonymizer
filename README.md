@@ -4,8 +4,8 @@
 
 **Use cloud coding assistants without showing them your private data.**
 
-Names, contacts, bank details and passwords are masked on your computer.<br>
-Claude works with placeholders. You see the real values.
+Keep using Claude Code and agy exactly as you do now. Just start them with `anon`.<br>
+The AI works with placeholders. You always see the real values.
 
 [![Tests](https://github.com/webinadvance/ai-cli-anonimizer/actions/workflows/test.yml/badge.svg)](https://github.com/webinadvance/ai-cli-anonimizer/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/webinadvance/ai-cli-anonimizer?include_prereleases&label=release)](https://github.com/webinadvance/ai-cli-anonimizer/releases)
@@ -19,6 +19,15 @@ Claude works with placeholders. You see the real values.
 
 </div>
 
+## Nothing new to learn
+
+```diff
+- claude
++ anon claude --anon
+```
+
+Same interface, same commands, same login. You type real names and get real names back. Masking happens in between, and a window opens only when the tool is unsure about a value.
+
 ## What the provider sees
 
 | Your file | The request |
@@ -29,7 +38,7 @@ Claude works with placeholders. You see the real values.
 | `Blue-Harbor-42` | `SECRET_5afe6711` |
 
 - **Local detection.** Two small models and checksum rules run on your CPU.
-- **Two-way.** Placeholders become real values again in replies and local file edits.
+- **Transparent.** Replies and file edits contain your real values.
 - **You decide.** A review window asks about uncertain values before anything is sent.
 - **Inspectable.** `anon watch` shows the complete model requests.
 - **Documents too.** Text is extracted locally from PDFs, scans and images, then masked.
@@ -61,7 +70,7 @@ anon claude --anon
 | `anon watch` | Show requests from sessions started with `--anon-log` |
 | `anon forget` | Remove a saved choice |
 
-Your usual Claude Code or agy options still work. See the [guide](GUIDE.md) for all options.
+Your usual Claude Code and agy options go at the end, as always. A few features that would bypass the proxy are off, such as claude.ai connectors and cloud sessions. See the [guide](GUIDE.md#what-changes-in-a-session).
 
 ## How it works
 

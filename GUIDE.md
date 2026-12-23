@@ -36,6 +36,16 @@ Setup downloads about 1.9 GB of models and OCR data and verifies their checksums
 - `./anon forget` removes one exact choice. `./anon forget --all` resets decisions. Both reset scan history. Restart active sessions to reload choices.
 - Claude's `--anon-images` sends unchecked originals. It cannot be combined with strict mode or desktop typing.
 
+## What changes in a session
+
+The interface, login, commands and most options stay the same. Features that would send data around the proxy are off:
+
+- Claude: claude.ai connectors, Claude in Chrome, cloud and remote sessions, tools that upload files or start remote work, and `--settings`.
+- agy: the shared server, remote sessions and direct network access.
+- Both: starting another cloud assistant from inside the session. Claude blocks the common ones. agy is only told not to.
+
+Placeholders can still appear in Claude's visible thinking, in commands that would send data over the network, and in place of secrets in shell commands.
+
 ## Inspect requests
 
 Run `./anon watch` in one terminal and `./anon claude --anon --anon-log` or `./anon agy --anon --anon-log` in another. The watcher shows complete logged model JSON, including repeated history. Green marks known placeholders, red marks secrets, purple marks examples or unknown tags and cyan marks attachment notices. Outgoing means attempted. HTTP status indicates a response. Headers, query strings, account bodies and traffic outside the proxy are excluded. Reply previews are partial.
