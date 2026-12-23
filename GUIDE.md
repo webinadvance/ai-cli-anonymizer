@@ -23,14 +23,14 @@ Setup downloads about 1.9 GB of models and OCR data and verifies their checksums
 ## Try it
 
 ```sh
-./anon claude --anon
-./anon agy --anon
+./anon claude
+./anon agy
 ./anon claude --anon-strict --anon-preview
 ./anon scan ./documents
 ./anon forget
 ```
 
-- The launcher always applies automatic masking. Add `--anon` for interactive review. Space toggles a value, Alt-Space enters a space, Ctrl-Y adds typed text, Enter saves, and Esc cancels. Unticked values are remembered. Automatic rules still apply.
+- The launcher always applies automatic masking. A window shows doubtful values before they are sent. Add `--no-review` to skip it. Space toggles a value, Alt-Space enters a space, Ctrl-Y adds typed text, Enter saves, and Esc cancels. Unticked values are remembered. Automatic rules still apply.
 - `--anon-strict` adds date, partial name and location masking with review. `--anon-preview` opens the final JSON for each model request, including token counts. Press q to exit the pager, then type SEND to approve.
 - `--anon-scan=FOLDER` reviews files before starting. Use `./anon scan --all FOLDER` to revisit decisions. The scanner handles text, simple Office documents, text email, images and PDFs. Check skipped files separately. OCR and text extraction can omit content.
 - `./anon forget` removes one exact choice. `./anon forget --all` resets decisions. Both reset scan history. Restart active sessions to reload choices.
@@ -48,7 +48,7 @@ Placeholders can still appear in Claude's visible thinking, in commands that wou
 
 ## Inspect requests
 
-Run `./anon watch` in one terminal and `./anon claude --anon --anon-log` or `./anon agy --anon --anon-log` in another. The watcher shows complete logged model JSON, including repeated history. Green marks known placeholders, red marks secrets, purple marks examples or unknown tags and cyan marks attachment notices. Outgoing means attempted. HTTP status indicates a response. Headers, query strings, account bodies and traffic outside the proxy are excluded. Reply previews are partial.
+Run `./anon watch` in one terminal and `./anon claude --anon-log` or `./anon agy --anon-log` in another. The watcher shows complete logged model JSON, including repeated history. Green marks known placeholders, red marks secrets, purple marks examples or unknown tags and cyan marks attachment notices. Outgoing means attempted. HTTP status indicates a response. Headers, query strings, account bodies and traffic outside the proxy are excluded. Reply previews are partial.
 
 The newest session is replayed by default. Use `--history` for all sessions. **Watch --clear deletes logs across sessions**, including active ones. Request and reply logs are plaintext. Avoid logging sensitive sessions.
 

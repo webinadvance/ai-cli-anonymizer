@@ -63,7 +63,7 @@ if [ -e "$link" ] || [ -L "$link" ]; then
     fi
 fi
 review=""
-[ -z "$terminal" ] || review=" --anon"
+[ -n "$terminal" ] || review=" --no-review"
 echo "Ready. Try $cmd $client$review"
 echo "To watch, run $cmd watch in one terminal and $cmd $client$review --anon-log in another."
 echo "Logging saves plaintext request and reply data. Use synthetic data first."

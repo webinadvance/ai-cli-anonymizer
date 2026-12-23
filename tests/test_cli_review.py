@@ -8,9 +8,9 @@ from anonymizer.engine import Engine
 
 
 class ReviewTests(unittest.TestCase):
-    def test_anon_sets_review_before_proxy_start(self):
+    def test_review_is_on_unless_refused(self):
         for name, adapter, cls in [('claude', proxy, 'Proxy'), ('agy', agy, 'AgyProxy')]:
-            for flags in [['--anon'], ['--anon', '--anon-ask']]:
+            for flags in [[], ['--anon'], ['--no-review']]:
                 with self.subTest(name=name, flags=flags), tempfile.TemporaryDirectory() as folder:
                     engine = Engine([], b'k' * 32)
                     with (patch.object(cli.sys, 'argv', ['anon', name, *flags]),
@@ -23,6 +23,10 @@ class ReviewTests(unittest.TestCase):
                           patch.object(adapter, cls, side_effect=StopIteration) as constructor):
                         with self.assertRaises(StopIteration):
                             cli.main()
-                        review.assert_called_once()
-                        self.assertIs(engine.ask, review.return_value)
+                        if '--no-review' in flags:
+                            review.assert_not_called()
+                            self.assertIsNone(engine.ask)
+                        else:
+                            review.assert_called_once()
+                            self.assertIs(engine.ask, review.return_value)
                         self.assertIsNone(constructor.call_args.kwargs['bodies'])

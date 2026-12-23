@@ -1,6 +1,6 @@
 """anon scan [--all] [FOLDER or FILES]: finds private values in local documents before anything is sent.
 
-You click the ones to hide; every later `claude --anon` session hides them everywhere from its first request.
+You click the ones to hide; every later session hides them everywhere from its first request.
 Values and files already decided on are not shown again; --all shows everything again.
 """
 from __future__ import annotations

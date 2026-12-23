@@ -32,7 +32,8 @@ class RobustnessTests(unittest.TestCase):
         for args, env, reason in [
             (["claude", "--anon-stric"], {}, "unknown option"),
             (["claude"], {"ANTHROPIC_BASE_URL": "https://gateway.example.test"}, "ANTHROPIC_BASE_URL"),
-            (["claude", "--anon"], {}, "graphical session"),
+            (["claude"], {}, "graphical session"),
+            (["claude", "--no-review", "--anon-strict"], {}, "strict mode"),
         ]:
             with self.subTest(args), patch.object(cli.sys, "argv", ["anon", *args]), patch.dict(os.environ, env, clear=True), \
                     patch.object(cli.shutil, "which", return_value="/mock"), patch.object(cli, "MANAGED", []), \

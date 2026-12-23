@@ -1,8 +1,8 @@
-"""./anon agy --anon [--anon-strict] [--anon-scan[=FOLDER]] [--anon-log] [agy arguments]
-./anon claude --anon [--anon-strict] [--anon-scan[=FOLDER]] [--anon-images] [--anon-log] [claude arguments]
+"""./anon agy [--no-review] [--anon-strict] [--anon-scan[=FOLDER]] [--anon-log] [agy arguments]
+./anon claude [--no-review] [--anon-strict] [--anon-scan[=FOLDER]] [--anon-images] [--anon-log] [claude arguments]
 
-Runs one CLI session through the local anonymizer.
-  --anon         review new doubtful values from prompts, documents and tools before sending. --anon-ask is still accepted.
+Runs one CLI session through the local anonymizer. Doubtful values are shown to you before they are sent.
+  --no-review    mask automatically and never ask
   --anon-strict  also mask dates, locations, institutions and partial names in prompts and documents
   --anon-scan    first check the documents in the folder (default: this one) and pick the values to hide
   --anon-images  send images and PDFs as they are, unchecked (normally only their anonymized text is sent)
@@ -59,7 +59,7 @@ def say(text: str) -> None:
 
 def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: bool = False) -> tuple[list[str], dict[str, str]]:
     if any(a == "--settings" or a.startswith("--settings=") for a in args):
-        raise SystemExit("[anon] --settings cannot be combined with --anon")
+        raise SystemExit("[anon] --settings cannot be used in an anonymized session")
     # Without NO_PROXY a proxy set in the environment would get the original text before it is masked.
     env = {"ANTHROPIC_BASE_URL": url, **dict.fromkeys(("NO_PROXY", "no_proxy"), "127.0.0.1,localhost,::1"), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
     # Settings files must not be able to pick another provider either.
@@ -89,7 +89,8 @@ def load_engine() -> tuple[Engine, bytes]:
 
 
 def main() -> int:
-    flags = {"--anon-gmail", "--anon-type", "--anon-preview", "--anon-strict", "--anon", "--anon-ask", "--anon-images", "--anon-log"}
+    # --anon and --anon-ask asked for the review before it was the default.
+    flags = {"--no-review", "--anon-gmail", "--anon-type", "--anon-preview", "--anon-strict", "--anon", "--anon-ask", "--anon-images", "--anon-log"}
     options = flags & set(sys.argv[1:])
     to_scan = [a.partition("=")[2] or "." for a in sys.argv[1:] if a.split("=")[0] == "--anon-scan"]
     args = [a for a in sys.argv[1:] if a not in flags and a.split("=")[0] != "--anon-scan"]
@@ -103,7 +104,7 @@ def main() -> int:
     if name == "watch":
         from .watch import main as watch
         return watch(rest)
-    if name == "pick":  # the window of --anon-ask
+    if name == "pick":  # the review window
         from . import scan
         return scan.answer_window(Path(rest[0]))
     if name == "forget":
@@ -135,11 +136,14 @@ def main() -> int:
         raise SystemExit("[anon] install gmail-readonly-mcp in ~/.local/bin first")
     if "--anon-type" in options and "--anon-images" in options:
         raise SystemExit("[anon] typing requires local image conversion")
-    if options & {"--anon", "--anon-strict", "--anon-ask", "--anon-preview"}:
+    review = "--no-review" not in options
+    if "--anon-strict" in options and not review:
+        raise SystemExit("[anon] strict mode needs the review, so it cannot be combined with --no-review")
+    if review or "--anon-preview" in options:
         if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
-            raise SystemExit("[anon] review needs a graphical session. Without --anon, masking is automatic and asks nothing")
+            raise SystemExit("[anon] review needs a graphical session. Use --no-review to mask automatically without questions")
         if not any(shutil.which(t[0]) for t in scan.TERMINALS):
-            raise SystemExit("[anon] install kitty, alacritty, foot or xterm for review")
+            raise SystemExit("[anon] install kitty, alacritty, foot or xterm for review, or use --no-review")
         if "--anon-preview" in options and not shutil.which("less"):
             raise SystemExit("[anon] install less for preview")
     if name == "agy":
@@ -171,7 +175,7 @@ def main() -> int:
         say(f"{len(hide)} saved choices loaded for this session")
     engine.anonymize_many([("Prova di avvio del controllo locale.", True)])
 
-    if options & {"--anon", "--anon-ask", "--anon-strict"}:
+    if review:
         engine.ask = scan.asker(clean_env)
         clean_env["API_TIMEOUT_MS"] = "3600000"  # the CLI must not give up while the user is choosing
         say("you will be asked about doubtful values before they are sent")

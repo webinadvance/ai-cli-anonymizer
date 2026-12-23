@@ -134,7 +134,7 @@ def main(args):
     watch = Watch(STATE / "bodies", "--history" in args)
     print("Full model JSON from --anon-log sessions. Headers and account bodies excluded. HTTP status follows when available.")
     print(f"{TAG} masked {OFF}  {SECRET} secret {OFF}  {EXAMPLE}example or unknown tag{OFF}  {FILE}attachment notice{OFF}")
-    print("Use anon claude --anon --anon-log or anon agy --anon --anon-log. Ctrl-C stops watching.", flush=True)
+    print("Use anon claude --anon-log or anon agy --anon-log. Ctrl-C stops watching.", flush=True)
     try:
         while True:
             watch.poll()

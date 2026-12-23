@@ -21,8 +21,8 @@ The AI works with placeholders. You see the real values.
 
 | Instead of | Type |
 |---|---|
-| `claude` | `anon claude --anon` |
-| `agy` | `anon agy --anon` |
+| `claude` | `anon claude` |
+| `agy` | `anon agy` |
 
 Same interface, same commands, same login. You type real names and get real names back. Masking happens in between, and a window opens only when the tool is unsure about a value.
 
@@ -64,17 +64,16 @@ cd ai-cli-anonimizer
 Setup downloads about 1.9 GB of models, needs no sudo and offers to install the `anon` command. Without it, use `./anon`.
 
 ```sh
-anon claude --anon
+anon claude
 ```
-
-Without `--anon`, masking is automatic and no review window opens.
 
 ## Usage
 
 | Command | What it does |
 |---|---|
-| `anon claude --anon` | Claude Code with masking and review |
-| `anon agy --anon` | The same for Antigravity CLI (experimental) |
+| `anon claude` | Claude Code with masking and review |
+| `anon agy` | The same for Antigravity CLI (experimental) |
+| `anon claude --no-review` | Masks automatically and never asks |
 | `anon claude --anon-strict` | Also masks dates, places and partial names |
 | `anon scan ./documents` | Choose what to hide before you start |
 | `anon watch` | Show requests from sessions started with `--anon-log` |
