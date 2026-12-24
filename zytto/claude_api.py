@@ -104,11 +104,15 @@ def anonymize_request(body: dict, engine: Engine, allow_images: bool = False) ->
     for server, block, _ in results:
         if engine.gmail_enabled and server == "gmail-local":
             prepare_gmail(engine, block)
+    for server, block in _results(body["messages"]):
+        parts = [block] if isinstance(block.get("content"), str) else block.get("content") or []
+        texts = [(p, key) for p in parts if isinstance(p, dict) for key in ("content" if p is block else "text",) if isinstance(p.get(key), str)]
+        shown = [p[key] for p, key in texts]
+        hide_windows(engine, shown, server)
+        for (p, key), text in zip(texts, shown):
+            p[key] = text
     prompts = set()
     for message in body["messages"]:
-        for block in message["content"] if isinstance(message.get("content"), list) else ():
-            if isinstance(block, dict) and block.get("type") == "tool_result":
-                hide_windows(engine, block)
         c.content(message, "content")
         if message.get("role") == "user":
             content = message["content"]
@@ -149,10 +153,14 @@ def anonymize_request(body: dict, engine: Engine, allow_images: bool = False) ->
 
 def _mcp_results(messages: list) -> list[tuple[str, dict, str]]:
     """(server, block, its real text) for every result of an MCP tool."""
+    return [(server, block, "\n".join(_texts(block.get("content")))) for server, block in _results(messages) if server]
+
+
+def _results(messages: list) -> list[tuple[str | None, dict]]:
+    """(MCP server or None, block) for the result of every tool."""
     blocks = [b for m in messages if isinstance(m, dict) and isinstance(m.get("content"), list) for b in m["content"] if isinstance(b, dict)]
     server = {b.get("id"): _server(b.get("name") or "") for b in blocks if b.get("type") == "tool_use"}
-    return [(server[b["tool_use_id"]], b, "\n".join(_texts(b.get("content")))) for b in blocks
-            if b.get("type") == "tool_result" and server.get(b.get("tool_use_id"))]
+    return [(server.get(b.get("tool_use_id")), b) for b in blocks if b.get("type") == "tool_result"]
 
 
 def _descriptions(c: _Collector, node, name: str = "") -> None:

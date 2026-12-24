@@ -49,6 +49,32 @@ class SetupTests(unittest.TestCase):
                 zytto.adopt_old_data()
                 self.assertEqual(scan.load(state / "known.json")["hide"], {"Marco Quaglierini": "PERSON"})
 
+    def test_choices_of_the_old_name_are_never_lost(self):
+        import zytto
+        from zytto import scan
+        old_choices, new_choices = ({"hide": {name: "PERSON"}, "skip": [], "files": []} for name in ("Marco Quaglierini", "Elena Bertolazzi"))
+        for new, expected, words in ((None, old_choices, ""), (new_choices, new_choices, "are not used")):
+            with self.subTest(new=new), tempfile.TemporaryDirectory() as d:
+                data = Path(d)
+                old, state = data / "cli-anonymizer", data / "zytto/state"
+                old.mkdir()
+                scan.save(old_choices, old / "known.json")
+                state.mkdir(parents=True)
+                scan.load_key(state)
+                if new:
+                    scan.save(new, state / "known.json")
+                with patch.multiple(zytto, DATA=data, MODELS=data / "zytto/models", STATE=state), patch("sys.stderr", io.StringIO()) as shown:
+                    zytto.adopt_old_data()
+                self.assertEqual(scan.load(state / "known.json")["hide"], expected["hide"])
+                self.assertIn(words, shown.getvalue())
+                self.assertEqual((old / "known.json").exists(), bool(new))
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d)
+            (data / "cli-anonymizer").mkdir()
+            with patch.multiple(zytto, DATA=data, MODELS=data / "zytto/models", STATE=data / "zytto/state"), patch.object(Path, "rename", side_effect=PermissionError), \
+                    self.assertRaisesRegex(SystemExit, "could not be moved"):
+                zytto.adopt_old_data()
+
     def test_flag_installs_documents(self):
         there = ("apt-get", "less", "xterm")
         self.assertEqual(self.programs(["--documents"], there=there)[0], ["sudo apt-get update", "sudo apt-get install -y poppler-utils tesseract-ocr"])

@@ -7,7 +7,7 @@ from zytto.claude_api import anonymize_request, restore_input
 from zytto.engine import Engine
 
 PAGE = "Clinica Aurora, i tuoi referti - Google Chrome"
-LIST = "mcp__computer-use-linux__list_windows"
+LIST, ACTIVATE = "mcp__computer-use-linux__list_windows", "mcp__computer-use-linux__activate_window"
 
 
 def windows(**more):
@@ -57,6 +57,78 @@ class SessionLeakTests(unittest.TestCase):
         self.assertNotIn("Aurora", self.claude(nested))
         self.assertNotIn("Aurora", self.claude(json.dumps(windows())[:-60]))  # cut off by the CLI
 
+    def rounds(self, title, workspace=1):
+        """Both clients: list the windows, let the model pick one by its title, send everything again."""
+        data = {"windows": [{"app_id": "kitty", "title": title, "window_id": 42, "wm_class": "kitty", "workspace": workspace}], "issues": [{"title": "Fix tests"}]}
+        for wrap in (lambda x: json.dumps(x), lambda x: json.dumps(x, ensure_ascii=False, indent=2), lambda x: json.dumps({"result": json.dumps(x)}), lambda x: x):
+            answer = wrap(data)
+            if isinstance(answer, str):
+                engine = Engine([], b"k" * 32)
+                use = {"type": "tool_use", "id": "a", "name": LIST, "input": {}}
+                history = [{"role": "assistant", "content": [use]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": answer}]}]
+                send = lambda h: anonymize_request({"messages": json.loads(json.dumps(h))}, engine)["messages"]
+                first = send(history)
+                tag = self.window(first[1]["content"][0]["content"])["title"]
+                shown = restore_input(engine, ACTIVATE, {"title": tag})
+                history += [{"role": "assistant", "content": [{"type": "tool_use", "id": "b", "name": ACTIVATE, "input": shown}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": "ok"}]}]
+                again = send(history)
+                yield engine, data, first[1]["content"][0]["content"], again[1]["content"][0]["content"], tag, shown["title"], again[2]["content"][0]["input"]["title"]
+            engine = Engine([], b"k" * 32)
+            call = lambda i, name, args: {"role": "model", "parts": [{"functionCall": {"id": i, "name": "call_mcp_tool", "args": {"ServerName": "computer-use-linux", "ToolName": name, "Arguments": args}}}]}
+            back = lambda i, response: {"role": "user", "parts": [{"functionResponse": {"id": i, "name": "call_mcp_tool", "response": response}}]}
+            history = [call("a", "list_windows", {}), back("a", {"output": answer})]
+
+            def send(h):
+                body = {"contents": json.loads(json.dumps(h))}
+                agy.scan(body, engine)
+                return [next(iter(m["parts"][0].values())) for m in body["contents"]]
+            first = send(history)
+            tag = self.window(first[1]["response"]["output"])["title"]
+            shown = agy._restore_call(engine, "call_mcp_tool", {"ServerName": "computer-use-linux", "ToolName": "activate_window", "Arguments": {"title": tag}})
+            history += [call("b", "activate_window", shown["Arguments"]), back("b", {"output": "ok"})]
+            again = send(history)
+            yield engine, data, first[1]["response"]["output"], again[1]["response"]["output"], tag, shown["Arguments"]["title"], again[2]["args"]["Arguments"]["title"]
+
+    def window(self, sent):
+        sent = json.loads(sent) if isinstance(sent, str) else sent
+        sent = json.loads(sent["result"]) if "result" in sent else sent
+        self.assertEqual(sent["issues"], [{"title": "Fix tests"}])  # not a window
+        return sent["windows"][0]
+
+    def test_whole_conversations(self):
+        for title in ("1", "42", "12345678", "kitty", "Notes", "window_id", "tool_result", "call_mcp_tool", "caffè", 'Notes "draft"', r"C:\temp\new", "a\\",
+                      "Mozilla Firefox", PAGE, 'Referti "Aurora" di oggi è \\ pronto'):
+            for engine, data, first, again, tag, given, replayed in self.rounds(title):
+                self.addCleanup(engine.pool.shutdown)
+                with self.subTest(title=title, sent=str(first)[:60]):
+                    self.assertRegex(tag, r"^ID_[0-9a-f]{8}$")
+                    self.assertEqual(self.window(first), {**data["windows"][0], "title": tag})  # all other fields stay
+                    self.assertEqual(again, first)
+                    self.assertEqual((given, replayed), (title, tag))
+
+    def test_other_text_around_the_data(self):
+        one = json.dumps({"title": "Aurora", "window_id": 1}, indent=1)
+        cut = json.dumps({"windows": [{"app_id": "a", "title": "Aurora", "window_id": 1}, {"app_id": "b", "title": "Aurora due"}]})
+        for text in (f"Active window:\n{one}\nDone", f"{one}\n{one}", cut[:-8], cut[:-3], f"<persisted-output>\nPreview:\n{cut[:-8]}\n...\n</persisted-output>",
+                     json.dumps({"result": cut})[:-14]):
+            self.assertNotIn("Aurora", self.claude(text), text)
+
+    def test_the_name_of_the_user_does_not_change_other_fields(self):
+        send = lambda: json.dumps(anonymize_request({"messages": [{"role": "user", "content": "the user is here"}], "safeguards": {"user_identity": "user"}}, self.e))
+        first = send()
+        self.e.restore(json.loads(first)["safeguards"]["user_identity"])
+        self.assertEqual(send(), first)
+        self.assertIn("the user is here", first)
+
+    def test_time_on_large_input(self):
+        import time
+        name = "a1B2" * 10000
+        begin = time.monotonic()
+        rules.detect(f"https://docs.test/auth/{name}.html")
+        self.claude("[" + '{"window_id": 1, "title": "x", "b": {' * 3000)
+        self.claude('{"window_id' + '\\' * 50000 + '"title": "' + '\\' * 50000)
+        self.assertLess(time.monotonic() - begin, 10)
+
     def test_hyprctl(self):
         plain = f"Window 5616a0 -> {PAGE}:\n\tmapped: 1\n\tclass: google-chrome\n\ttitle: {PAGE}\n\tinitialTitle: Referti\n\tpid: 4242\n"
         sent = self.claude(plain, "Bash")
@@ -90,7 +162,8 @@ class SessionLeakTests(unittest.TestCase):
 
     def test_ordinary_links_stay(self):
         for link in ("https://docs.test/auth/getting-started-with-oauth2-in-2026", "https://x.test/login/", "https://x.test/src/auth/UserLoginController2024v2.java",
-                     "https://github.com/org/repo/commit/1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d", "https://x.test/verify/how-it-works"):
+                     "https://github.com/org/repo/commit/1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d", "https://x.test/verify/how-it-works",
+                     "https://docs.test/authors/Internationalization2026", "https://docs.test/auth/AuthenticationController2024", "https://docs.test/token/OAuth2ClientCredentials2026"):
             self.assertFalse([s for s in rules.detect(link) if s.label == "SECRET"], link)
 
 

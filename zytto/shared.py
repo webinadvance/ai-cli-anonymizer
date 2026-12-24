@@ -171,73 +171,117 @@ def prepare_gmail(engine, result):
         engine.hide_always(ids)
 
 
-# Only lists of open windows have these beside a title: computer use and hyprctl -j.
-_WINDOW = re.compile(r"""["'](?:window_id|wm_class|initialTitle)\\*["']\s*:""")
+# Only descriptions of open windows have these beside a title: computer use and hyprctl -j.
+_WINDOW_MARKS = {"window_id", "wm_class", "initialTitle"}
+_MARKED = re.compile(r"""\b(?:window_id|wm_class|initialTitle)\\*["']""")
 _TITLE_KEYS = ("title", "initialTitle", "window_title")
-_TITLE = re.compile(r"""(\\{0,3}")(?:title|initialTitle|window_title)\1\s*:\s*\1(.*?(?<!\\)(?:\\\\)*)\1""")
+_TITLE = re.compile(r"""((\\{0,7})")(?:title|initialTitle|window_title)\1\s*:\s*\1(?:(.*?(?<!\\)(?:\\\\)*)\1|(.*))""")
 _HYPRCTL = re.compile(r"(?m)^(?:Window [0-9a-f]+ -> (.+):|\s+(?:title|initialTitle): (.+?))[ \t\r]*$")  # hyprctl without -j
+_START = re.compile(r"\{")
 
 
-def hide_windows(engine: Engine, result) -> None:
+class _Windows:
     """The title of a window can be a private page or a document, in words that no model takes for personal data."""
-    titles: dict[str, str] = {}  # as written there -> placeholder
 
-    def note(raw: str) -> None:
-        if not raw.strip() or PLACEHOLDER.fullmatch(raw):
-            return
-        try:
-            real = json.loads(f'"{raw}"')
-        except ValueError:
-            real = raw
-        with engine.lock:
-            titles[raw] = titles[real] = engine._tag("ID", real)
+    def __init__(self, engine: Engine):
+        self.engine = engine
+        self.titles: dict[str, str] = {}  # real title -> placeholder
 
-    def find(node) -> None:
-        if isinstance(node, str):
-            if _WINDOW.search(node):
-                for m in _TITLE.finditer(node):
-                    note(m[2])
-            if "initialTitle: " in node:
-                for m in _HYPRCTL.finditer(node):
-                    note(m[1] or m[2])
-        elif isinstance(node, dict):
-            if {"window_id", "wm_class", "initialTitle"} & node.keys():
-                for key in _TITLE_KEYS:
-                    if isinstance(node.get(key), str):
-                        note(node[key])
-            for value in node.values():
-                find(value)
-        elif isinstance(node, list):
-            for value in node:
-                find(value)
+    def tag(self, title: str) -> str:
+        if not title.strip() or PLACEHOLDER.fullmatch(title):
+            return title
+        self.titles[title] = self.engine.tag_field("ID", title)
+        return self.titles[title]
 
-    def replace(text: str) -> str:
-        text = _TITLE.sub(lambda m: m[0][:m.start(2) - m.start()] + titles.get(m[2], m[2]) + m[1], text)
-        if "initialTitle: " in text:
-            text = _HYPRCTL.sub(lambda m: m[0].replace(m[1] or m[2], titles.get(m[1] or m[2], m[1] or m[2])), text)
-        return long.sub(lambda m: titles[m[0]], text) if long else text
-
-    def put(node) -> None:
+    def node(self, node) -> None:
+        """Data as it is: only the titles of windows change, never names of fields or numbers."""
+        window = isinstance(node, dict) and _WINDOW_MARKS & node.keys()
         for key, value in list(node.items() if isinstance(node, dict) else enumerate(node)):
             if isinstance(value, str):
-                node[key] = titles.get(value, value) if key in _TITLE_KEYS else replace(value)
+                node[key] = self.tag(value) if window and key in _TITLE_KEYS else self.text(value)
             elif isinstance(value, (dict, list)):
-                put(value)
+                self.node(value)
 
-    find(result)
-    if titles:
-        # The same result can repeat a title, as the name of a frame. A short one, such as "kitty", is also a program.
-        repeated = sorted((t for t in titles if len(t) >= 8), key=len, reverse=True)
-        long = re.compile("|".join(map(re.escape, repeated))) if repeated else None
-        put(result)
+    def text(self, text: str) -> str:
+        if "initialTitle: " in text:
+            text = _HYPRCTL.sub(lambda m: _put(m, 1 if m[1] else 2, self.tag(m[1] or m[2])), text)
+        if not _MARKED.search(text):
+            return text
+        data = _parsed(text)
+        if data is not None:
+            return _changed(text, data, self.node)
+        # Something else around the data, or its end is missing: every complete object is read by itself.
+        out, pos, at = [], 0, 0
+        decoder = json.JSONDecoder()
+        while m := _START.search(text, at):
+            try:
+                data, at = decoder.raw_decode(text, m.start())
+            except (ValueError, RecursionError):
+                at = m.start() + 1
+                continue
+            piece = text[m.start():at]
+            if _MARKED.search(piece):
+                out += [text[pos:m.start()], _changed(piece, data, self.node)]
+                pos = at
+        out.append(text[pos:])
+        if len(out) > 1 or text.lstrip()[:1] in ("{", "["):  # an object that was cut off
+            out[::2] = [_TITLE.sub(self.cut_off, part) for part in out[::2]]
+        return "".join(out)
+
+    def cut_off(self, m: re.Match) -> str:
+        group = 3 if m[3] is not None else 4
+        return _put(m, group, self.tag(_unescaped(m[group], len(m[2]))))
+
+
+def _parsed(text: str):
+    if text.lstrip()[:1] not in ("{", "["):
+        return None
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, (dict, list)) else None
+
+
+def _changed(text: str, data, change) -> str:
+    """text itself when nothing in its data changed, or else the data written the same way."""
+    before = _canon(data)
+    change(data)
+    if _canon(data) == before:
+        return text
+    if "\n" in text.strip():
+        return json.dumps(data, ensure_ascii=False, indent=2)
+    return json.dumps(data, ensure_ascii=False, separators=(", ", ": ") if '": ' in text else (",", ":"))
+
+
+def _put(m: re.Match, group: int, new: str) -> str:
+    return m[0][:m.start(group) - m.start()] + new + m[0][m.end(group) - m.start():]
+
+
+def _unescaped(raw: str, slashes: int) -> str:
+    """slashes: how many stand before a quote there, which tells how often the text was put into JSON."""
+    for _ in range((slashes + 1).bit_length()):
+        try:
+            raw = json.loads(f'"{raw}"')
+        except ValueError:
+            break
+    return raw
+
+
+def hide_windows(engine: Engine, result, server: str | None = None) -> None:
+    """result: a list or dict that holds what a tool answered. server: the MCP server that did, which may get its titles back."""
+    windows = _Windows(engine)
+    windows.node(result)
+    if windows.titles and server:
+        with engine.lock:
+            engine.given_by.setdefault(server, set()).update(windows.titles.values())
 
 
 def hide_identity(engine: Engine, node) -> None:
     """Claude Code adds the name of the computer's user in a field of its own. For many people that is their real name."""
     for key, value in list(node.items() if isinstance(node, dict) else enumerate(node)):
         if key == "user_identity" and isinstance(value, str) and value.strip() and not PLACEHOLDER.fullmatch(value):
-            with engine.lock:
-                node[key] = engine._tag("EMAIL" if "@" in value else "USERNAME", value)
+            node[key] = engine.tag_field("EMAIL" if "@" in value else "USERNAME", value)
         elif isinstance(value, (dict, list)):
             hide_identity(engine, value)
 

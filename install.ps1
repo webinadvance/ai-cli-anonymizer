@@ -16,11 +16,11 @@ function Install-Zytto {
     $package = if ($env:ZYTTO_PACKAGE) { $env:ZYTTO_PACKAGE } else { 'zytto' }
     uv tool install --upgrade --refresh-package zytto $package --python 3.12 --torch-backend cpu
     if ($LASTEXITCODE) { throw 'The program could not be installed.' }
-    if ((uv tool list) -match '^ai-cli-anonymizer ') { uv tool uninstall ai-cli-anonymizer }  # the name of this program up to 0.3.0b2
     uv tool update-shell
     $answer = @(if ($Documents) { '--documents' } elseif ($NoDocuments) { '--no-documents' })
     & (Join-Path (uv tool dir --bin) 'zytto.exe') setup @answer
     if ($LASTEXITCODE) { throw 'Setup is not complete. Run: zytto setup' }
+    if ((uv tool list) -match '^ai-cli-anonymizer ') { uv tool uninstall ai-cli-anonymizer }  # the name of this program up to 0.3.0b2
     Write-Host 'Open a new terminal, then run: zytto claude'
 }
 

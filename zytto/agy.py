@@ -75,20 +75,21 @@ def command(binary, args, url):
     return [binary, "--no-server", *args], env
 
 
-def _gmail_results(contents):
+def _results(contents):
+    """(MCP server or None, its tool, result) for the result of every tool."""
     pending = {}
     for message in contents:
-        for part in message.get("parts", []):
+        for part in (message.get("parts") or [] if isinstance(message, dict) else ()):
+            if not isinstance(part, dict):
+                continue  # refused later
             call = part.get("functionCall") or part.get("function_call")
-            if call and call.get("name") == "call_mcp_tool":
-                args = call.get("args") or {}
-                gmail = args.get("ServerName") == "gmail-local" and args.get("ToolName") in GMAIL_READ
-                pending.setdefault(call.get("id"), []).append(gmail)
+            if isinstance(call, dict) and call.get("name") == "call_mcp_tool":
+                args = call["args"] if isinstance(call.get("args"), dict) else {}
+                pending.setdefault(call.get("id"), []).append((args.get("ServerName"), args.get("ToolName")))
             result = part.get("functionResponse") or part.get("function_response")
-            if result and result.get("name") == "call_mcp_tool":
-                queue = pending.get(result.get("id"))
-                if queue and queue.pop(0):
-                    yield result.get("response", {})
+            if isinstance(result, dict):
+                queue = pending.get(result.get("id")) if result.get("name") == "call_mcp_tool" else None
+                yield *(queue.pop(0) if queue else (None, None)), result.get("response", {})
 
 
 # Made by the CLI for each session. By chance one in ten session numbers is also a valid card number, so they
@@ -192,14 +193,13 @@ def _scan(body, request, engine):
     for group in request.get("tools") or []:
         for tool in (group.get("functionDeclarations") or group.get("function_declarations") or []) if isinstance(group, dict) else []:
             note_numbers(engine, tool)
-    gmail = [(result, "\n".join(_texts(result))) for result in _gmail_results(request["contents"])] if engine.gmail_enabled else []
+    results = list(_results(request["contents"]))
+    gmail = [(result, "\n".join(_texts(result))) for server, tool, result in results if engine.gmail_enabled and server == "gmail-local" and tool in GMAIL_READ]
     for result, _ in gmail:
         prepare_gmail(engine, result)
-    for message in request["contents"]:
-        for part in message.get("parts") or [] if isinstance(message, dict) else ():
-            result = isinstance(part, dict) and (part.get("functionResponse") or part.get("function_response"))
-            if isinstance(result, dict):
-                hide_windows(engine, result)
+    for server, _, result in results:
+        if isinstance(result, (dict, list)):
+            hide_windows(engine, result, server if isinstance(server, str) else None)
     visit(body)
     prompts = set()
     for message in request["contents"]:

@@ -23,7 +23,6 @@ main() {
         exit 1
     fi
     uv tool install --upgrade --refresh-package zytto "${ZYTTO_PACKAGE:-zytto}" --python 3.12 --torch-backend cpu
-    uv tool uninstall ai-cli-anonymizer 2>/dev/null || true  # the name of this program up to 0.3.0b2
     uv tool update-shell || true
     zytto="$(uv tool dir --bin)/zytto"
     # In "curl | sh" the input is this script, so the questions need the terminal.
@@ -31,6 +30,9 @@ main() {
         "$zytto" setup "$@" </dev/tty
     else
         "$zytto" setup "$@"
+    fi
+    if uv tool list 2>/dev/null | grep -q '^ai-cli-anonymizer '; then  # the name of this program up to 0.3.0b2
+        uv tool uninstall ai-cli-anonymizer || echo "The old version could not be removed. Run: uv tool uninstall ai-cli-anonymizer" >&2
     fi
     echo "If zytto is not found, open a new terminal."
 }

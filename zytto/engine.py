@@ -174,6 +174,7 @@ class Engine:
         self.pool = ThreadPoolExecutor(max(1, len(detectors)))
         self.by_value: dict[str, str] = {}   # real value -> placeholder
         self.by_tag: dict[str, str] = {}     # placeholder -> real value
+        self.only_there: set[str] = set()    # values hidden in one field, such as the title "1" of a window: common words elsewhere
         self.secrets: set[str] = set()       # values seen as a secret anywhere, whatever their label says
         self.strong: set[str] = set()        # values replaced wherever they appear
         self.chosen: dict[str, str] = {}     # values the user picked, in any capitals -> label
@@ -198,7 +199,19 @@ class Engine:
         self._recent_models = {}
 
     # -- real -> placeholder ------------------------------------------------
+    def tag_field(self, label: str, value: str) -> str:
+        """The placeholder for a whole field. A long title is hidden elsewhere too, a few common words or a number are not."""
+        with self.lock:
+            only_there = value not in self.by_value or value in self.only_there
+            tag = self._tag(label, value)
+            if len(value.split()) > 3:
+                self._promote(value)
+            elif only_there:
+                self.only_there.add(value)
+            return tag
+
     def _tag(self, label: str, value: str) -> str:
+        self.only_there.discard(value)  # found as a value of its own
         if label == "SECRET" and value and value not in self.secrets:
             self.secrets.add(value)
             self._strong_rx = None
@@ -436,7 +449,8 @@ class Engine:
                 return tag
             if "SECRET" not in labels and not (secrets_too and tag in also) and self.holds_secret(value):
                 return tag
-            self._promote(value)  # the CLI will send this text back: it must be hidden again
+            if value not in self.only_there:
+                self._promote(value)  # the CLI will send this text back: it must be hidden again
             put = quote(text, m.start(), value) if quote else value
             return tag if put is None else put
 
