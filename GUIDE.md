@@ -6,7 +6,7 @@ Local pseudonymization for Claude Code and agy on Linux, macOS and Windows. A lo
 
 ## Install
 
-Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM, with [uv](https://docs.astral.sh/uv/) and an authenticated Claude Code or agy CLI. Install Poppler utilities and Tesseract for documents. The [README](README.md#quick-start) has the command for each system.
+Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM, with [uv](https://docs.astral.sh/uv/) and an authenticated Claude Code or agy CLI. Install Poppler utilities and Tesseract for documents. The [README](README.md#install) has the command for each system.
 
 Interactive review opens a window, so it needs a graphical session and does not work over SSH. Linux needs one of Kitty, Alacritty, foot or xterm, and less for the preview. macOS opens Terminal. Windows opens a console window. Inside WSL, follow the Linux steps.
 
@@ -15,7 +15,7 @@ uv tool install ai-cli-anonymizer --python 3.12 --torch-backend cpu
 anon setup
 ```
 
-`anon setup` lists missing programs, downloads about 1.9 GB of models, OCR data and a pinned copy of fzf, and verifies their checksums. It needs no sudo and can be repeated. Detection runs on CPU. If `anon` is not found, run `uv tool update-shell` and open a new terminal.
+`anon setup` lists missing programs, downloads about 1.9 GB of models, OCR data and a pinned copy of fzf, and verifies their checksums. It needs no sudo and can be repeated. Detection runs on CPU, so `--torch-backend cpu` leaves out several GB of NVIDIA libraries on Linux. If `anon` is not found, run `uv tool update-shell` and open a new terminal.
 
 | Task | Command |
 |---|---|
