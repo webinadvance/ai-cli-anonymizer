@@ -115,6 +115,12 @@ class AgyProxyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertIn(self.tag[:-2], text)
 
+    async def test_session_numbers_that_look_like_a_card(self):
+        for number in ("4111111111111111", "-4111111111111111"):
+            body = {"requestId": f"agent/{number}/3", "request": {
+                "sessionId": number, "labels": {"trajectory_id": number}, "contents": [{"role": "user", "parts": [{"text": "hi"}]}]}}
+            self.assertEqual((await self.post(body))[0], 200, number)
+
     async def test_refusals(self):
         self.assertEqual((await self.post(action="somethingNew"))[0], 404)
         self.assertEqual((await self.post(base=self.url[:-3] + "xxx"))[0], 404)

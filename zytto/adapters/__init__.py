@@ -26,6 +26,10 @@ from ..privacy import verify
 from ..shared import Blocked
 
 
+# What a client makes up by itself: numbers and letters a to f in groups, after at most one word, such as agent/1766/3f0c…/2.
+_RANDOM = re.compile(r"(?:[a-z_]{1,20}[/-])?-?[0-9a-fA-F]{1,64}(?:[/-]-?[0-9a-fA-F]{1,64}){0,12}")
+
+
 @dataclass(frozen=True)
 class Route:
     """An address the client may call."""
@@ -80,7 +84,8 @@ class Adapter(ABC):
         May return counts for the diagnostic log."""
 
     def identifiers(self, body: dict) -> list[tuple[dict, str]]:
-        """(container, key) of random numbers made by the client itself, which could look like a card number. They are not checked."""
+        """(container, key) of random numbers made by the client itself, which could look like a card number. They are not checked,
+        unless they hold anything but digits, letters a to f and a word before them."""
         return []
 
     @final
@@ -88,12 +93,21 @@ class Adapter(ABC):
         """Masks the request in place and checks the result, whatever the adapter did. Any exception means that it must not be sent."""
         if not isinstance(body, dict):
             raise Blocked("expected a JSON object")
-        kept = [(box, key, box.pop(key)) for box, key in self.identifiers(body)]
+        kept = [(box, key, box.pop(key)) for box, key in self.identifiers(body)
+                if isinstance(box.get(key), str) and _RANDOM.fullmatch(box[key])]
         counts = self.mask(body, engine, images and self.images)
         verify(body, engine)
         for box, key, value in kept:
             box[key] = value
         return counts or {}
+
+    @final
+    def harmless(self, route: Route, body: dict, engine: Engine) -> None:
+        """The same for a call without a conversation: nothing is masked there, so anything private refuses it."""
+        if not isinstance(body, dict):
+            raise Blocked("expected a JSON object")
+        route.check(body)
+        verify({k: v for k, v in body.items() if not (isinstance(v, str) and _RANDOM.fullmatch(v))}, engine)
 
     # -- replies
     def replies_in_json(self, body: dict) -> bool:

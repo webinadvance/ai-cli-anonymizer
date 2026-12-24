@@ -110,7 +110,7 @@ class Proxy:
         path = "/" + request.match_info["path"]
         route = self.adapter.route(request.method, path)
         if not route:
-            self.log(path=path if re.fullmatch(r"/v1[a-z]{0,8}[/:][A-Za-z_/]{1,60}", path) else "(other)", blocked="unknown endpoint")
+            self.log(path=path if re.fullmatch(r"/v1[a-z]{0,8}[/:][A-Za-z_]{1,60}", path) else "(other)", blocked="unknown endpoint")
             return refuse(f"{request.method} {path} is not supported", 404)
         try:
             payload, as_json, target = await self.checked(route, await request.read(), f"{request.method} {path}")
@@ -148,9 +148,7 @@ class Proxy:
             if not route.check or not raw:
                 return None, False, None
             body = json.loads(raw)
-            if not isinstance(body, dict):
-                raise Blocked("expected a JSON object")
-            route.check(body)
+            await asyncio.to_thread(self.adapter.harmless, route, body, self.engine)
             return json.dumps(body).encode(), False, None
         started, scanned = time.monotonic(), self.engine.scanned_chars
         body = json.loads(raw)
@@ -195,6 +193,16 @@ class Proxy:
         request[STARTED] = True
         adapter, stream, buffer, last_write = self.adapter, self.adapter.stream(self.engine, as_json), b"", time.monotonic()
 
+        flushed = False
+
+        async def flush() -> None:
+            """What was held back, before the event that ends the stream: nobody reads on after it."""
+            nonlocal flushed
+            if not flushed:
+                flushed = True
+                for item in stream.rest():
+                    await out.write(adapter.event(item))
+
         async def ping() -> None:
             """Held-back text must not look like a dead connection."""
             nonlocal last_write
@@ -211,6 +219,8 @@ class Proxy:
                 if last and data != b"[DONE]":
                     self.log(incomplete=True)
                 else:
+                    if data == b"[DONE]":
+                        await flush()
                     await out.write(event + b"\n\n")
                 return
             if copy:
@@ -233,7 +243,6 @@ class Proxy:
                 await emit(buffer, last=True)
         finally:  # also when the provider hangs up
             if request.transport is not None:
-                for item in stream.rest():
-                    await out.write(adapter.event(item))
+                await flush()
         await out.write_eof()
         return out

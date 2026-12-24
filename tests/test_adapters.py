@@ -55,8 +55,8 @@ class Toy(Adapter):
 
     @staticmethod
     def no_text(body):
-        if "ask" in body:
-            raise Blocked("text in an account call")
+        if not body.keys() <= {"plan", "device"}:  # name what is allowed: a list of what is not is never complete
+            raise Blocked("unknown field in an account call")
 
     def mask(self, body, engine, images):
         c = Collector(engine, images)
@@ -73,6 +73,13 @@ class Toy(Adapter):
 class Careless(Toy):
     def mask(self, body, engine, images):
         return None
+
+
+class Trusting(Careless):
+    """Calls everything an identifier."""
+
+    def identifiers(self, body):
+        return [(body, k) for k in list(body)]
 
 
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
@@ -136,8 +143,29 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotRegex(reply, "Elena|elena.bz")
         self.assertEqual(self.seen, [])
 
+    async def test_an_identifier_is_only_what_looks_like_one(self):
+        await self.start(Trusting)
+        self.assertEqual((await self.call(body={"ask": f"write to {NAME}"}))[0], 400)
+        self.assertEqual((await self.call(body={"ask": {"mail": "elena.bz@postaprova.test"}}))[0], 400)
+        self.assertEqual(self.seen, [])
+        self.assertEqual((await self.call(body={"ask": "agent/4111111111111111/3f0c-2"}))[0], 200)
+
+    async def test_the_last_letters_come_before_the_end_of_the_stream(self):
+        await self.start()
+        self.mode = "stream"
+        _, reply = await self.call(body={"ask": "Choose option A"})
+        events = [line for line in reply.splitlines() if line]
+        self.assertEqual("".join(json.loads(e.removeprefix("data: "))["say"] for e in events[:-1]), "Choose option A")
+        self.assertEqual(events[-1], "data: [DONE]")
+
     async def test_only_named_addresses_and_checked_bodies(self):
         await self.start()
+        for plan in (NAME, {"mail": "elena.bz@postaprova.test"}):
+            self.assertEqual((await self.call("/account", {"plan": plan}))[0], 400)
+        self.assertEqual((await self.call("/account", {"device": "4111111111111111"}))[0], 200)
+        self.seen.clear()
+        self.assertEqual((await self.call("/v1beta/files/Elena_Bertolazzi", {}))[0], 404)
+        self.assertNotIn("Elena", self.log.read_text())
         self.assertEqual((await self.call("/other", {"ask": NAME}))[0], 404)
         self.assertEqual((await self.call("/account", {"ask": NAME}))[0], 400)
         self.assertEqual((await self.call("/account", [NAME]))[0], 400)

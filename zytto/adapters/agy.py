@@ -19,7 +19,7 @@ from ..shared import (GMAIL_READ, SHELL_NOTE, TYPING, Blocked, Collector, _canon
                       prepare_gmail, restore_input, schema_secrets, split_safe)
 
 GEMINI_PATH = re.compile(r"/v1(?:beta|alpha)?/models/[\w.-]{1,80}:(generateContent|streamGenerateContent|countTokens)")
-GEMINI_LIST = re.compile(r"/v1(?:beta|alpha)?/models(?:/[\w.-]{1,80})?")
+GEMINI_LIST = re.compile(r"/v1(?:beta|alpha)?/models(?:/[A-Za-z0-9][\w.-]{0,79})?", re.A)
 ACCOUNT = {"loadCodeAssist", "fetchAvailableModels", "listExperiments", "retrieveUserQuota",
            "retrieveUserQuotaSummary", "fetchUserInfo", "fetchAdminControls"}
 # The session does not start without these, and they carry nothing but random identifiers.
@@ -290,10 +290,10 @@ def restore(obj, engine, tails=None, replies=None, as_json=False):
     return obj
 
 
-def finish_chunks(engine, tails, replies, as_json):
+def finish_chunks(engine, tails, replies, as_json, wrapped=True):
     for idx in sorted({key[0] for key in tails}):
         candidate = {"index": idx, "finishReason": "STOP"}
-        event = {"response": {"candidates": [candidate]}}
+        event = {"response": {"candidates": [candidate]}} if wrapped else {"candidates": [candidate]}
         restore(event, engine, tails, replies, as_json)
         del candidate["finishReason"]
         yield event
@@ -305,18 +305,24 @@ def finish_chunks(engine, tails, replies, as_json):
 class _Stream:
     def __init__(self, engine, as_json):
         self.engine, self.as_json, self.tails, self.replies = engine, as_json, {}, {}
+        self.wrapped = True  # the Gemini API itself writes its events without {"response": …}
 
     def feed(self, item):
+        self.wrapped = "candidates" not in item
         return [restore(item, self.engine, self.tails, self.replies, self.as_json)]
 
     def rest(self):
-        return list(finish_chunks(self.engine, self.tails, self.replies, self.as_json))
+        return list(finish_chunks(self.engine, self.tails, self.replies, self.as_json, self.wrapped))
 
 
 # -- the client ------------------------------------------------------------
 def _no_text(body):
-    if TEXT & body.keys():
-        raise Blocked("unexpected account payload")
+    if isinstance(body, dict):
+        if TEXT & body.keys():
+            raise Blocked("unexpected account payload")
+        body = list(body.values())
+    for item in body if isinstance(body, list) else ():
+        _no_text(item)
 
 
 def _only_ids(allowed):
