@@ -8,6 +8,7 @@ import sys
 import tarfile
 import time
 import zipfile
+from importlib.metadata import version
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -212,5 +213,5 @@ def main(args):
         raise SystemExit("\nInterrupted. Run zytto setup again to continue. Finished files are kept.") from None
     if not (shutil.which("claude") or shutil.which("agy")):
         print("Install Claude Code or agy and sign in before you start a session.")
-    print("Ready. Start with: zytto claude" if shutil.which("claude") or not shutil.which("agy") else "Ready. Start with: zytto agy")
+    print(f"Ready: zytto {version('zytto')}. Start with: zytto {'claude' if shutil.which('claude') or not shutil.which('agy') else 'agy'}")
     return 0

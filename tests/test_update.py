@@ -67,12 +67,13 @@ class UpdateTests(unittest.TestCase):
         with patch.object(update, "urlopen", side_effect=TimeoutError):
             self.assertIsNone(update.latest(1))
 
-    def update(self, found="0.3.0b5", windows=False, receipt=True, codes=(0, 0)):
+    def update(self, found="0.3.0b5", windows=False, receipt=True, codes=(0, 0), after="0.3.0b5"):
         if receipt:
             (self.root / "uv-receipt.toml").touch()
         ran, left = [], list(codes)
         with patch.object(update, "latest", return_value=found and Version(found)), patch.object(update, "WINDOWS", windows), \
                 patch.object(update.shutil, "which", return_value="/bin/uv"), redirect_stdout(io.StringIO()) as out, patch("sys.stderr", io.StringIO()), \
+                patch.object(update, "current", lambda: Version(after if ran else "0.3.0b4")), \
                 patch.object(update.subprocess, "run", lambda c: ran.append(c) or Mock(returncode=left.pop(0))):
             return update.main([]), ran, out.getvalue()
 
@@ -83,6 +84,11 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("--torch-backend cpu", " ".join(ran[0]))
         self.assertEqual(ran[1][1:], ["setup", "--no-documents"])
         self.assertEqual(self.update(codes=(2,))[:1], (2,))  # nothing else runs after a failure
+
+    def test_pypi_still_offers_the_old_version(self):
+        code, ran, out = self.update(after="0.3.0b4")
+        self.assertEqual((code, len(ran)), (1, 1))
+        self.assertIn("you still have 0.3.0b4", out)
 
     def test_nothing_is_run(self):
         self.assertEqual(self.update("0.3.0b4")[:2], (0, []))

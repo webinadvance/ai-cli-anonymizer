@@ -1,4 +1,5 @@
 """zytto update, and the line that says there is a newer version. Nothing is ever installed without this command."""
+import importlib
 import json
 import os
 import shutil
@@ -74,6 +75,7 @@ def command(uv: str) -> list[str]:
 def main(args: list[str]) -> int:
     if args:
         raise SystemExit("Usage: zytto update")
+    newest = None
     if not os.environ.get("ZYTTO_PACKAGE"):
         newest = latest(20)
         if not newest:
@@ -95,5 +97,9 @@ def main(args: list[str]) -> int:
     if code := subprocess.run(command(uv)).returncode:
         print("The update did not work. Run the install command again.", file=sys.stderr)
         return code
+    importlib.invalidate_caches()
+    if newest and current() < newest:  # right after a release some servers of PyPI still offer the old list
+        print(f"PyPI does not offer {newest} everywhere yet, so you still have {current()}. Try again in a few minutes.")
+        return 1
     # The new version checks its own models. Whoever wanted PDFs has them already, so it does not ask again.
     return subprocess.run([str(Path(sys.prefix) / "bin/zytto"), "setup", "--no-documents"]).returncode

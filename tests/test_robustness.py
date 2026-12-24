@@ -41,6 +41,13 @@ class RobustnessTests(unittest.TestCase):
                     self.assertRaisesRegex(SystemExit, reason):
                 cli.main()
 
+    def test_the_start_says_what_is_in_use(self):
+        self.assertIn("standard masking", cli.summary(set()))
+        shown = cli.summary({"--zytto-log", "--zytto-images"})
+        self.assertIn("plain text", shown)
+        self.assertIn("UNCHECKED", shown)
+        self.assertNotIn("standard", shown)
+
     def test_missing_models_are_explained(self):
         with patch.object(cli, "MODELS", self.root), patch.object(cli, "say"), self.assertRaisesRegex(SystemExit, "setup"):
             cli.load_engine()

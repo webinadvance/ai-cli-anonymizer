@@ -31,6 +31,7 @@ import sys
 import tempfile
 import threading
 import time
+from importlib.metadata import version
 from pathlib import Path
 
 from . import MODELS, WINDOWS, adopt_old_data, system
@@ -78,6 +79,16 @@ def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: 
     tools.write_text(json.dumps({"mcpServers": servers}))
     # --mcp-config takes several values, so another option must follow it.
     return [binary, "--mcp-config", str(tools), "--settings", str(path), *args], env
+
+
+# What a session does beyond masking, in the words of the line shown at the start.
+IN_USE = {"--zytto-images": "images and PDFs are sent UNCHECKED", "--zytto-log": "requests are saved here in plain text", "--zytto-gmail": "Gmail can be read",
+          "--zytto-type": "real values can be typed into windows", "--no-review": "no questions about doubtful values", "--zytto-strict": "strict masking",
+          "--zytto-preview": "every request waits for your approval"}
+
+
+def summary(options: set[str]) -> str:
+    return f"version {version('zytto')}, " + ("; ".join(text for flag, text in IN_USE.items() if flag in options) or "standard masking with questions")
 
 
 def load_engine() -> tuple[Engine, bytes]:
@@ -238,6 +249,7 @@ def main() -> int:
         proxy.log(phase="listening")
     else:
         command, env = claude_command(binary, rest, url, Path(folder.name), gmail)
+    say(summary(options))
     if found := newer():
         say(f"{found} is available. Update with: zytto update")
     say("ready to check model requests routed through this proxy")
