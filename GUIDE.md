@@ -139,7 +139,7 @@ uv run python -m bench.run --extended
 uv run python -m bench.offline
 ```
 
-`bench.offline` runs the installed Claude Code (`claude`) or Antigravity CLI (`agy`, `agy-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ZYTTO_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models and `bench.offline` for releases and on request.
+`bench.offline` runs the installed Claude Code (`claude`) or Antigravity CLI (`agy`, `agy-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ZYTTO_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on Linux for each push, and on all systems for releases and pull requests. The Models workflow runs the real models and `bench.offline` on all systems for releases, and on Linux on request.
 
 The request benchmark checks both adapters locally. It covers 27 original cases and 200 template variations. It checks full reconstruction and reports extra masking, including a known Italian nickname false positive. This is a regression suite, not an estimate of real-world accuracy. CI downloads OCR data only. The optional `bench.e2e` harness runs live Claude sessions and may incur costs.
 
