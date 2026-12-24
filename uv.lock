@@ -1103,7 +1103,7 @@ wheels = [
 
 [[package]]
 name = "zytto"
-version = "0.3.0b6"
+version = "0.3.0b7"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

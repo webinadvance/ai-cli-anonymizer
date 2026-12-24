@@ -1,6 +1,6 @@
 [project]
 name = "zytto"
-version = "0.3.0b6"
+version = "0.3.0b7"
 description = "Masks private data on your computer before Claude Code or Antigravity CLI sends it to the AI, on Linux, macOS and Windows"
 readme = "README.md"
 license = "MIT"
