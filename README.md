@@ -13,15 +13,27 @@ The AI works with placeholders. You see the real values.
 
 ## Install
 
-With [uv](https://docs.astral.sh/uv/getting-started/installation/) on Linux, macOS or Windows:
+**Linux and macOS**
 
 ```sh
-uv tool install ai-cli-anonymizer --python 3.12 --torch-backend cpu
-anon setup     # once, downloads about 1.9 GB of models
+curl -LsSf https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/install.sh | sh
+```
+
+**Windows**
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/install.ps1 | iex"
+```
+
+It asks if you also want PDFs and images. Run it again to update.
+
+## Use
+
+```sh
 anon claude
 ```
 
-That's it. Use Claude Code as always, with the same login and commands.
+That's it. Claude Code works as always. If a value is doubtful, a window asks you first.
 
 <div align="center">
 
@@ -29,37 +41,23 @@ That's it. Use Claude Code as always, with the same login and commands.
 
 </div>
 
-For PDFs and images, also install Poppler and Tesseract:
-
-| System | Command |
-|---|---|
-| Linux (Debian, Ubuntu) | `sudo apt install poppler-utils tesseract-ocr` |
-| macOS (Apple silicon only) | `brew install poppler tesseract` |
-| Windows (x64, ARM) | `winget install oschwartz10612.Poppler`<br>`winget install tesseract-ocr.tesseract` |
-
-To update, add `--upgrade` to the install command, then run `anon setup`.
-
-## What the AI sees
-
-| Your file | The request |
+| Your file | What the AI sees |
 |---|---|
 | `Anna Verdi` | `PERSON_5a276416` |
 | `anna.verdi@example.com` | `EMAIL_3d0aba2b` |
 | `Blue-Harbor-42` | `SECRET_5afe6711` |
 
-Detection runs on your computer. If a value is doubtful, a window asks you before anything is sent.
-
-## Commands
+## Options
 
 | Command | What it does |
 |---|---|
-| `anon claude` | Claude Code with masking |
-| `anon agy` | Antigravity CLI (experimental, tried on Linux only) |
 | `anon claude --no-review` | Never asks, masks automatically |
 | `anon claude --anon-strict` | Also masks dates, places and partial names |
 | `anon scan ./documents` | Choose what to hide before you start |
+| `anon setup --documents` | Add PDFs and images later |
+| `anon agy` | Antigravity CLI (experimental, tried on Linux only) |
 
-More in the [guide](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md).
+More in the [guide](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md), including [pip and unattended installs](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md#install).
 
 ## Limits
 
@@ -68,6 +66,6 @@ More in the [guide](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/
 
 - Only model requests that pass through the local proxy are checked.
 - Shell commands can receive real values that are not secrets. Read them before you approve.
-- `--anon-log` saves requests as plain text on your computer.
+- Intel Macs are not supported.
 
 [Contributing](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/CONTRIBUTING.md) · [MIT license](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/LICENSE)

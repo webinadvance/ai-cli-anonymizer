@@ -41,3 +41,10 @@ jobs:
           cd /
           "$(uv tool dir --bin)/anon" --help
           "$(ls "$(uv tool dir)"/ai-cli-anonymizer/{bin/python,Scripts/python.exe} 2>/dev/null)" -c "import torch, onnxruntime, gliner2; print('torch', torch.__version__); assert not torch.cuda.is_available() and torch.version.cuda is None"
+      - name: Install with pip
+        run: |
+          uv run --no-sync python -m venv "$RUNNER_TEMP/pip"
+          cd "$RUNNER_TEMP/pip/${{ runner.os == 'Windows' && 'Scripts' || 'bin' }}"
+          ./python -m pip install -q ai-cli-anonymizer ${{ (runner.os == 'Linux' || runner.arch == 'ARM64' && runner.os == 'Windows') && '--extra-index-url https://download.pytorch.org/whl/cpu' || '' }}
+          ./anon --help
+          ./python -c "import torch, onnxruntime, gliner2; print('torch', torch.__version__); assert torch.version.cuda is None"

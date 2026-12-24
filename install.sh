@@ -1,0 +1,33 @@
+#!/bin/sh
+# Installs or updates ai-cli-anonymizer on Linux and macOS:
+#   curl -LsSf https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/install.sh | sh
+# It asks whether to add support for PDFs and images. "| sh -s -- --documents" or "--no-documents" answers in advance.
+set -eu
+
+main() {
+    case "$(uname -s) $(uname -m)" in
+        "Linux x86_64" | "Linux aarch64" | "Darwin arm64") ;;
+        *) echo "$(uname -s) on $(uname -m) is not supported." >&2; exit 1 ;;
+    esac
+    PATH="$PATH:$HOME/.local/bin"
+    if ! command -v uv >/dev/null; then
+        echo "Installing uv, which manages the program and its Python..."
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+    fi
+    if ! uv tool install --help | grep -q torch-backend; then
+        echo "This uv is too old. Update it, for example with: uv self update" >&2
+        exit 1
+    fi
+    uv tool install --upgrade "${ANON_PACKAGE:-ai-cli-anonymizer}" --python 3.12 --torch-backend cpu
+    uv tool update-shell || true
+    anon="$(uv tool dir --bin)/anon"
+    # In "curl | sh" the input is this script, so the questions need the terminal.
+    if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then
+        "$anon" setup "$@" </dev/tty
+    else
+        "$anon" setup "$@"
+    fi
+    command -v anon >/dev/null || echo "Open a new terminal first."
+}
+
+main "$@"

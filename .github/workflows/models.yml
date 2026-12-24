@@ -38,3 +38,38 @@ jobs:
       - name: Masking of the test documents
         if: ${{ !cancelled() }}
         run: uv run --no-sync python -m bench.requests
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, macos-26, windows-2025, windows-11-arm]
+    name: installer ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Package of this commit
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/build" || python -m venv "$RUNNER_TEMP/build"
+          "$RUNNER_TEMP"/build/*/python -m pip wheel -q --no-deps --ignore-requires-python -w dist .
+          echo "ANON_PACKAGE=$(ls dist/*.whl)" >> "$GITHUB_ENV"
+      - if: runner.os != 'Windows'
+        run: cat install.sh | sh -s -- --documents
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: "& ([scriptblock]::Create((Get-Content -Raw install.ps1))) ${{ runner.arch == 'ARM64' && '-NoDocuments' || '-Documents' }}"  # no winget on the ARM runner
+      # As in a new terminal.
+      - if: runner.os != 'Windows'
+        run: |
+          export PATH="$PATH:$HOME/.local/bin"
+          pdfinfo -v && tesseract --version && anon setup | tee out && ! grep -E "PDF|did not" out && anon --help
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          anon setup | Tee-Object out.txt
+          if ($LASTEXITCODE -or ($env:RUNNER_ARCH -ne 'ARM64' -and (Select-String -Quiet 'PDF|did not' out.txt))) { throw 'documents are missing' }
+          anon --help

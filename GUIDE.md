@@ -6,20 +6,32 @@ Local pseudonymization for Claude Code and agy on Linux, macOS and Windows. A lo
 
 ## Install
 
-Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM, with [uv](https://docs.astral.sh/uv/) and an authenticated Claude Code or agy CLI. Install Poppler utilities and Tesseract for documents. The [README](README.md#install) has the command for each system.
+Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM, with [uv](https://docs.astral.sh/uv/) and an authenticated Claude Code or agy CLI. The [README](README.md#install) has one install command for each system. It installs uv if needed, then the program, then runs `anon setup`.
 
 Interactive review opens a window, so it needs a graphical session and does not work over SSH. Linux needs one of Kitty, Alacritty, foot or xterm, and less for the preview. macOS opens Terminal. Windows opens a console window. Inside WSL, follow the Linux steps.
 
+To install without questions, add the answer, `--documents` or `--no-documents`:
+
 ```sh
-uv tool install ai-cli-anonymizer --python 3.12 --torch-backend cpu
-anon setup
+curl -LsSf https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/install.sh | sh -s -- --documents
 ```
 
-`anon setup` lists missing programs, downloads about 1.9 GB of models, OCR data and a pinned copy of fzf, and verifies their checksums. It needs no sudo and can be repeated. Detection runs on CPU, so `--torch-backend cpu` leaves out several GB of NVIDIA libraries on Linux. If `anon` is not found, run `uv tool update-shell` and open a new terminal.
+```powershell
+powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/install.ps1))) -Documents"
+```
+
+Or install it yourself, with uv or with pip and Python 3.12, then run `anon setup`:
+
+```sh
+uv tool install ai-cli-anonymizer --python 3.12 --torch-backend cpu
+pip install ai-cli-anonymizer --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+`anon setup` asks whether to add PDFs and images, which installs Poppler and Tesseract with the package manager of your system. `--documents` and `--no-documents` answer in advance. It then downloads about 1.9 GB of models, OCR data and a pinned copy of fzf, and verifies their checksums. It can be repeated. Only the Linux package manager needs sudo. Detection runs on CPU, so `--torch-backend cpu` leaves out several GB of NVIDIA libraries on Linux. If `anon` is not found, run `uv tool update-shell` and open a new terminal.
 
 | Task | Command |
 |---|---|
-| Update | `uv tool install --upgrade ai-cli-anonymizer --python 3.12 --torch-backend cpu`, then `anon setup` |
+| Update | Run the install command again |
 | Install the latest code instead | `uv tool install git+https://github.com/webinadvance/ai-cli-anonymizer`, needs Git |
 | Uninstall | `uv tool uninstall ai-cli-anonymizer` |
 | Delete the models | Delete the folder `ai-cli-anonymizer` in the data folder |

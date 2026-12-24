@@ -3,6 +3,8 @@ import hashlib
 import os
 import platform
 import shutil
+import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -40,11 +42,15 @@ FZF = {  # system and machine: (name of the release, checksum of the program)
     ("Windows", "ARM64"): ("windows_arm64.zip", "e25fbfc6e62988dae86c45b1c6c84b29264a20c98a5043e235a16c77414d4567"),
 }
 
-HINTS = """  macOS: brew install poppler tesseract""" if MACOS else """  winget install oschwartz10612.Poppler
-  winget install tesseract-ocr.tesseract
-  Then open a new terminal.""" if WINDOWS else """  Debian, Ubuntu: sudo apt install poppler-utils tesseract-ocr less
-  Fedora:         sudo dnf install poppler-utils tesseract less
-  Arch:           sudo pacman -S poppler tesseract less"""
+DOCUMENTS = ("tesseract", "pdfinfo", "pdftotext", "pdfimages", "pdftoppm")
+WINGET = ["winget", "install", "--accept-source-agreements", "--accept-package-agreements", "--exact", "--id"]
+ALREADY_THERE = (0x8A15002B, 0x8A150061)  # answers of winget
+MANAGERS = {  # program: (what comes before the packages, packages for documents, packages for the review window)
+    "brew": (["brew", "install"], ["poppler", "tesseract"], []),
+    "apt-get": (["apt-get", "install", "-y"], ["poppler-utils", "tesseract-ocr"], ["xterm", "less"]),
+    "dnf": (["dnf", "install", "-y"], ["poppler-utils", "tesseract"], ["xterm", "less"]),
+    "pacman": (["pacman", "-S", "--needed", "--noconfirm"], ["poppler", "tesseract"], ["xterm", "less"]),
+}
 
 
 def valid(path, digest):
@@ -79,14 +85,74 @@ def fetch(url, part):
         shutil.copyfileobj(response, file)
 
 
-def check_programs():
-    tools = ("tesseract", "pdfinfo", "pdftotext", "pdfimages", "pdftoppm", *([] if WINDOWS else ["less"]))
-    if missing := [t for t in tools if not tool(t)]:
-        print(f"Missing programs for documents or preview: {', '.join(missing)}\n{HINTS}")
-    if not (WINDOWS or MACOS) and not any(shutil.which(t[0]) for t in TERMINALS):
-        print("The review window needs kitty, alacritty, foot or xterm. Install one, or start sessions with --no-review.")
-    if not (shutil.which("claude") or shutil.which("agy")):
-        print("Install Claude Code or agy and sign in before you start a session.")
+def documents_missing():
+    return [t for t in DOCUMENTS if not tool(t)]
+
+
+def window_missing():
+    if WINDOWS or MACOS:
+        return False
+    return not shutil.which("less") or not any(shutil.which(t[0]) for t in TERMINALS)
+
+
+def commands(documents):
+    """What installs the programs for documents, or else for the review window. Empty without a known package manager."""
+    if WINDOWS:
+        missing = documents_missing()
+        ids = [["oschwartz10612.Poppler"] if any(t != "tesseract" for t in missing) else [], ["tesseract-ocr.tesseract"] if "tesseract" in missing else []]
+        return [WINGET + i for i in ids if i] if shutil.which("winget") else []
+    manager = next((m for m in (["brew"] if MACOS else ["apt-get", "dnf", "pacman"]) if shutil.which(m)), None)
+    if not manager:
+        return []
+    start, for_documents, for_window = MANAGERS[manager]
+    sudo = ["sudo"] if not MACOS and os.geteuid() else []
+    update = [[*sudo, "apt-get", "update"]] if manager == "apt-get" else []
+    return [*update, [*sudo, *start, *(for_documents if documents else for_window)]]
+
+
+def ask(question, default):
+    """The answer, or None when nobody is there to give one."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return None
+    try:
+        answer = input(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().lower()
+    except EOFError:
+        return None
+    return answer in ("y", "yes", "s", "si", "sì") if answer else default
+
+
+def add_programs(documents):
+    """Installs the programs beside the package. documents: the answer given on the command line, or None."""
+    if window_missing():
+        if ask("The review window needs xterm and less. Install them?", True):
+            run_all(commands(False), "xterm and less")
+        else:
+            print("The review window needs less and one of kitty, alacritty, foot or xterm. Install them, or start sessions with --no-review.")
+    if not documents_missing():
+        return
+    if documents is None:
+        documents = ask("Also read PDFs and images? This installs Poppler and Tesseract.", False)
+    if documents:
+        run_all(commands(True), "Poppler and Tesseract")
+    else:
+        print("PDFs and images are off. To add them later: anon setup --documents")
+
+
+def run_all(todo, what):
+    if not todo:
+        need = "This needs Homebrew: https://brew.sh" if MACOS else "This needs winget, which comes with App Installer in the Microsoft Store." if WINDOWS else "No known package manager here."
+        print(f"{need} You can also install {what} yourself. Then run anon setup again.")
+    for command in todo:
+        print("+", *command, flush=True)
+        try:
+            failed = subprocess.run(command).returncode
+        except OSError as e:
+            failed = type(e).__name__
+        if failed and failed not in ALREADY_THERE:
+            print(f"This did not work ({failed}). Everything else still does. Install {what} yourself, or try again with anon setup --documents.")
+            return
+    if todo and WINDOWS:
+        print("They work in new terminals.")
 
 
 def download_models(ocr_only=False):
@@ -124,15 +190,19 @@ def download_models(ocr_only=False):
 
 
 def main(args):
-    if args not in ([], ["--ocr-only"]):
-        raise SystemExit("Usage: anon setup")
+    if len(args) > 1 or not set(args) <= {"--documents", "--no-documents", "--ocr-only"}:
+        raise SystemExit("Usage: anon setup [--documents | --no-documents]")
     if (platform.system(), platform.machine()) not in FZF:
         raise SystemExit(f"{platform.system()} on {platform.machine()} is not supported")
-    check_programs()
+    ocr_only = args == ["--ocr-only"]
+    if not ocr_only:
+        add_programs({"--documents": True, "--no-documents": False}.get("".join(args)))
     print(f"Models: {ROOT} (about 1.9 GB, only missing files are downloaded)", flush=True)
     try:
-        download_models(bool(args))
+        download_models(ocr_only)
     except KeyboardInterrupt:
         raise SystemExit("\nInterrupted. Run anon setup again to continue. Finished files are kept.") from None
+    if not (shutil.which("claude") or shutil.which("agy")):
+        print("Install Claude Code or agy and sign in before you start a session.")
     print("Ready. Start with: anon claude" if shutil.which("claude") or not shutil.which("agy") else "Ready. Start with: anon agy")
     return 0

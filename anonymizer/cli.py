@@ -11,7 +11,8 @@ Runs one CLI session through the local anonymizer. Doubtful values are shown to 
   --anon-type    restore non-secret values for typing in matching Hyprland windows (Linux)
   --anon-preview  approve the final JSON of each model request in a local window
 
-anon setup       Download the models, or check them after an update.
+anon setup [--documents | --no-documents]
+                 Download the models, or check them after an update. Asks whether to add PDFs and images.
 anon forget [--all]: remove one saved decision interactively or reset all decisions
 anon watch [--history] [--clear]  Show complete logged model bodies, including repeated content.
 anon scan [--all] [FOLDER or FILES]: only the check; the choices apply to every later session
