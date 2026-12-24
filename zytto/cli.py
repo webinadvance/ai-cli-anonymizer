@@ -1,19 +1,24 @@
-"""zytto agy [--no-review] [--zytto-strict] [--zytto-scan[=FOLDER]] [--zytto-log] [agy arguments]
-zytto claude [--no-review] [--zytto-strict] [--zytto-scan[=FOLDER]] [--zytto-images] [--zytto-log] [claude arguments]
+"""zytto claude [options] [claude arguments]
+zytto agy [options] [agy arguments]
+For the options of the client itself: claude --help, agy --help
 
-Runs one CLI session through the local anonymizer. Doubtful values are shown to you before they are sent.
-  --no-review      mask automatically and never ask
-  --zytto-strict   also mask dates, locations, institutions and partial names in prompts and documents
-  --zytto-scan     first check the documents in the folder (default: this one) and pick the values to hide
-  --zytto-images   send images and PDFs as they are, unchecked (normally only their anonymized text is sent)
+Runs one session of Claude Code or Antigravity CLI through the local proxy. Doubtful values are shown to you before they are sent.
+  --no-review      mask automatically, without questions about doubtful values
+  --zytto-strict   also mask dates, locations, institutions and partial names in prompts and documents;
+                   not with --no-review or --zytto-images
+  --zytto-scan[=FOLDER]
+                   first check the documents in the folder (default: this one) and pick the values to hide
+  --zytto-images   send images and PDFs as they are, unchecked (normally only their masked text is sent);
+                   Claude only
   --zytto-log      keep a copy of every request with conversation content as sent, to see what the provider gets;
-                   deletes the copies of earlier sessions
+                   deletes those of sessions that have ended
   --zytto-gmail    enable a configured local Gmail MCP server
   --zytto-type     restore non-secret values for typing in matching Hyprland windows (Linux)
   --zytto-preview  approve the final JSON of each model request in a local window
 
-zytto setup [--documents | --no-documents]
+zytto setup [--documents | --no-documents | --ocr-only]
                    Download the models, or check them after an update. Asks whether to add PDFs and images.
+                   --ocr-only: only what the unit tests need, without the models
 zytto update       Install the newest version. Sessions only tell you when there is one (ZYTTO_NO_UPDATE_CHECK=1 turns that off).
 zytto forget [--all]: remove one saved decision interactively or reset all decisions
 zytto watch [--history] [--clear]  Show complete logged model bodies, including repeated content.
@@ -63,9 +68,13 @@ def say(text: str) -> None:
     print(f"\033[2m[zytto] {text}\033[0m" if sys.stderr.isatty() else f"[zytto] {text}", file=sys.stderr, flush=True)
 
 
-def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: bool = False) -> tuple[list[str], dict[str, str]]:
-    if any(a == "--settings" or a.startswith("--settings=") for a in args):
+def refuse_settings(args: list[str]) -> None:
+    if any(a.split("=")[0] == "--settings" for a in args):
         raise SystemExit("[zytto] --settings cannot be used in an anonymized session")
+
+
+def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: bool = False) -> tuple[list[str], dict[str, str]]:
+    refuse_settings(args)
     # Without NO_PROXY a proxy set in the environment would get the original text before it is masked.
     env = {"ANTHROPIC_BASE_URL": url, **dict.fromkeys(("NO_PROXY", "no_proxy"), "127.0.0.1,localhost,::1"), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
     # Settings files must not be able to pick another provider either.
@@ -95,7 +104,7 @@ def summary(options: set[str]) -> str:
 def load_engine() -> tuple[Engine, bytes]:
     if not all((MODELS / f).exists() for f in ("rizzo/model.onnx", "gliner/model.safetensors", "ocr/osd.traineddata", "fzf.exe" if WINDOWS else "fzf")):
         raise SystemExit("[zytto] setup is not complete. Run: zytto setup")
-    say("loading Rizzo and GLiNER...")
+    say("loading Rizzo and GLiNER2...")
     import logging
     logging.getLogger("transformers").setLevel(logging.ERROR)
     from .detectors import Gliner, Rizzo
@@ -117,6 +126,9 @@ def main() -> int:
         print(__doc__)
         return 0 if args else 2
     name, rest = args[0], args[1:]
+    if name in ("setup", "update", "scan", "forget", "agy", "claude") and rest in (["--help"], ["-h"]):
+        print(__doc__)
+        return 0
     if name == "setup":
         from .setup import main as setup
         return setup(rest)
@@ -144,6 +156,8 @@ def main() -> int:
         raise SystemExit(f"[zytto] {rest[0]} runs outside this computer, so it cannot be anonymized")
     if name == "claude" and (background := [a for i, a in enumerate(rest) if a in BACKGROUND and (a.startswith("--") or i == 0)]):
         raise SystemExit(f"[zytto] {background[0]} would go on after the anonymizer has ended. Start a normal session")
+    if name == "claude":
+        refuse_settings(rest)
     for where, text in system.managed_settings() if name == "claude" else ():
         if re.search(r"ANTHROPIC_|CLAUDE_CODE_USE_", text):
             raise SystemExit(f"[zytto] {where} controls the provider and would override the anonymizer")
@@ -180,9 +194,6 @@ def main() -> int:
             raise SystemExit("[zytto] install less for preview")
     if name == "agy":
         from . import agy
-        if rest in (["--help"], ["-h"]):
-            print(__doc__)
-            return 0
         if "--zytto-images" in options:
             raise SystemExit("[zytto] agy always converts PDFs and images locally")
         if other := [k for k in clean_env if k.startswith("AGY_LLM_GATEWAY_") or k in ("GEMINI_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_VERTEX_BASE_URL", "CLOUD_CODE_URL")]:
@@ -226,7 +237,8 @@ def main() -> int:
     if "--zytto-log" in options:
         from .watch import new_log
         bodies, _in_use = new_log(STATE / "bodies")  # held until the session ends
-        say(f"requests are copied to {bodies}. The logs of earlier sessions were deleted")
+        say(f"requests are copied to {bodies}")
+        say("logs of sessions that have ended are deleted")
     if name == "agy":
         proxy = agy.AgyProxy(engine, upstream=agy.UPSTREAM, log=log, bodies=bodies)
         proxy.log(phase="starting", bodies=bodies.name if bodies else None)

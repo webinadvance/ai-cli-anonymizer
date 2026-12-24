@@ -1,4 +1,5 @@
 """Failures seen outside the development machine: proxies, fast typing, long sessions. Invented data only."""
+import io
 import json
 import os
 import select
@@ -32,6 +33,7 @@ class RobustnessTests(unittest.TestCase):
             (["claude", "--zytto-stric"], {}, "unknown option"),
             (["claude", "--anon-strict"], {}, "unknown option"),  # the old name must not be ignored
             (["claude"], {"ANTHROPIC_BASE_URL": "https://gateway.example.test"}, "ANTHROPIC_BASE_URL"),
+            (["claude", "--no-review", "--zytto-log", "--settings=x.json"], {}, "--settings"),  # before old logs are deleted
             (["claude"], {}, "graphical session"),
             (["claude", "--no-review", "--zytto-strict"], {}, "strict mode"),
         ]:
@@ -40,6 +42,13 @@ class RobustnessTests(unittest.TestCase):
                     patch.object(system, "WINDOWS", False), patch.object(system, "MACOS", False), \
                     self.assertRaisesRegex(SystemExit, reason):
                 cli.main()
+
+    def test_help_needs_nothing_else(self):
+        for name in ("setup", "update", "scan", "forget", "agy", "claude"):
+            with self.subTest(name), patch.object(cli.sys, "argv", ["zytto", name, "--help"]), patch.object(cli.shutil, "which", return_value=None), \
+                    patch.object(cli, "load_engine", side_effect=AssertionError), patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(cli.main(), 0)
+                self.assertIn("--zytto-gmail", out.getvalue())
 
     def test_the_start_says_what_is_in_use(self):
         self.assertIn("standard masking", cli.summary(set()))

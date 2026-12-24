@@ -108,6 +108,8 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(len(ran), 1)
         self.assertIn("did not work", out)
         self.assertIn("Ready", out)
+        self.assertIn("Still missing: tesseract, pdfinfo", out)
+        self.assertIn("Still missing", self.programs([], "y\n", there=("apt-get", "less", "xterm"))[1])
         self.assertIn("No known package manager", self.programs(["--documents"], there=("less", "xterm"))[1])
         self.assertIn("brew.sh", self.programs(["--documents"], system="Darwin", there=())[1])
         out = self.programs(["--documents"], system="Windows", there=("winget",), code=0x8A15002B)[1]

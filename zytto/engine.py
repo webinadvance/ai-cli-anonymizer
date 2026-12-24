@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import MODELS, STATE, rules, privacy
-from .policy import LABELS, PLACEHOLDER, as_read, filter_spans, handle_of, is_weak, name_forms, spaced, standalone_tags
+from .policy import (LABELS, PLACEHOLDER, as_read, filter_spans, handle_of, is_weak, name_forms, readings, spaced, standalone_tags,
+                     unescaped)
 from .spans import Span, merge
 
 
@@ -85,9 +86,6 @@ class SpanCache:
         self.db.commit()
 
 
-ESCAPED = r"(?<=%[0-9A-Fa-f]{2})"  # in a link, the letters and digits of %2F do not belong to the word after it
-
-
 def chunks(text: str) -> list[tuple[int, str]]:
     """Cut after lines picked by their own content, so that a change in one place leaves the
     other parts, and their cached results, as they were."""
@@ -122,13 +120,25 @@ def _apart(spans: list[Span], taken: list[tuple[int, int]]) -> list[Span]:
     return out
 
 
+def _beyond(known: list[Span], spans: list[Span]) -> list[Span]:
+    """What touches a finding without lying inside it: the finding alone would leave a part of it visible."""
+    spans = sorted((s for s in spans if s.label != "SECRET"), key=lambda s: s.start)
+    ends = [s.end for s in spans]
+    out = []
+    for k in known:
+        i = bisect.bisect_right(ends, k.start)
+        if i < len(spans) and spans[i].start < k.end and not (spans[i].start <= k.start and k.end <= spans[i].end):
+            out.append(k)
+    return out
+
+
 def _overlapping(rx: re.Pattern, text: str, known: list[Span]) -> list[Span]:
     r"""known, and what begins inside one of them: in C:\Users\Elena Bertolazzi both the path to Elena and the full name count."""
     out = []
     for s in known:
         out.append(s)
         pos, end = s.start + 1, s.end
-        while pos < end and (m := rx.search(text, pos)) and m.start() < end:
+        while pos < end and (m := rx.search(text, pos, end + 5000)) and m.start() < end:  # not to the end of a long text for each of them
             if m.end() > end:
                 out.append(Span(m.start(), m.end(), s.label, "known"))
                 end = m.end()
@@ -136,10 +146,24 @@ def _overlapping(rx: re.Pattern, text: str, known: list[Span]) -> list[Span]:
     return out
 
 
+def _joined(spans: list[Span]) -> list[Span]:
+    """Spans that overlap become one, with the label of the longest."""
+    out = []
+    for s in sorted(spans, key=lambda s: (s.start, -s.end)):
+        if out and s.start < out[-1][0].end:
+            whole, size = out[-1]
+            label, size = (s.label, s.end - s.start) if s.end - s.start > size else (whole.label, size)
+            out[-1] = Span(whole.start, max(whole.end, s.end), label, "known"), size
+        else:
+            out.append((s, s.end - s.start))
+    return [s for s, _ in out]
+
+
 def _cut(s: Span, holes: list[tuple[int, int]]) -> list[Span]:
     """What is left of a span around the holes (sorted)."""
     parts, pos = [], s.start
-    for a, b in holes[max(0, bisect.bisect_left(holes, (s.start, 0)) - 1):]:
+    for i in range(max(0, bisect.bisect_left(holes, (s.start, 0)) - 1), len(holes)):
+        a, b = holes[i]
         if a >= s.end:
             break
         if b > s.start:
@@ -194,7 +218,7 @@ class Engine:
         self.document_scans: set[str] = set()
         self.asked: set[str] = set()         # texts that question was about
         self.handles: set[str] = set()       # names from email addresses, hidden after / or @, or before /
-        self._strong_rx: re.Pattern | None = None
+        self._strong_rx: list[re.Pattern] | None = None
         self._verify_gen = 0
         self.scans: dict[str, tuple[bool, list[Span]]] = {}  # text -> (models used, findings)
         self.sent: dict[str, str] = {}       # text as the CLI has it -> text as the provider got it
@@ -260,7 +284,7 @@ class Engine:
                 self._verify_gen += 1
                 rx = re.compile("|".join(self._pattern(v) for v in added))
                 for cache in (self.sent, self.replies, self.tool_inputs):
-                    for key in [k for k in cache if rx.search(k)]:
+                    for key in [k for k in cache if any(map(rx.search, readings(k)))]:
                         del cache[key]
 
     def _pattern(self, value: str) -> str:
@@ -271,21 +295,60 @@ class Engine:
             # Long secrets also match inside longer words, such as KEY_backup.
             if value in self.secrets and len(value) >= 8:
                 return re.escape(value)
-            return rf"(?:(?<![^\W_])|{ESCAPED})(?:{forms or re.escape(value)})(?![^\W_])"
+            return rf"(?<![^\W_])(?:{forms or re.escape(value)})(?![^\W_])"
         # What the user picked is also found next to digits and in ProfRossi2024.pdf, but not inside another word.
         words = "(?i:" + r"\s+".join(re.escape(w) for w in value.split()) + ")" + (f"|{forms}" if forms else "")
-        before = rf"(?:(?<!\d)|{ESCAPED})" if value[0].isdigit() else rf"(?:(?<![^\W\d_])|{ESCAPED}|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
+        before = r"(?<!\d)" if value[0].isdigit() else r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
         after = r"(?!\d)" if value[-1].isdigit() else r"(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ]))"
-        return rf"{before}(?:{words}){after}"
+        first = "" if forms else f"(?=(?i:{re.escape(value.split()[0][0])}))"  # with many choices, most places fail here at once
+        return rf"{first}{before}(?:{words}){after}"
+
+    def _known(self, text: str) -> tuple[list[Span], list[Span], list[Span]]:
+        """Every known value, also as a link writes it. Then all secrets and all choices, those that begin inside another value included."""
+        known, secrets_, picked = [], [], []
+        views = unescaped(text)
+        for view, starts, ends in ((text, None, None), *views):
+            def at(s, label):
+                return Span(s.start, s.end, label, "known") if starts is None else Span(starts[s.start], ends[s.end - 1], label, "known")
+
+            for rx in self._strong_rx:
+                here = [Span(m.start(), m.end(), self._known_label(m[0]), "known") for m in rx.finditer(view)]
+                known += [at(s, s.label) for s in here]
+                for s in _overlapping(rx, view, here):
+                    value = view[s.start:s.end]
+                    if value in self.secrets:
+                        secrets_.append(at(s, "SECRET"))
+                    elif " ".join(value.split()).casefold() in self.chosen:
+                        picked.append(at(s, s.label))
+        return _joined(known), _joined(secrets_), picked
 
     def _absorb(self, spans: list[Span], picked: list[Span]) -> list[Span]:
         """Widen what the user picked over any finding it touches, so that no part of it stays visible."""
-        for p in picked:
-            touching = [s for s in spans if s.label != "SECRET" and s.start < p.end and p.start < s.end]
-            whole = Span(min([p.start, *(s.start for s in touching)]), max([p.end, *(s.end for s in touching)]), p.label, "known")
-            secrets_ = sorted((s.start, s.end) for s in spans if s.label == "SECRET")
-            spans = [s for s in spans if s not in touching] + _cut(whole, secrets_)
-        return spans
+        holes = sorted((s.start, s.end) for s in spans if s.label == "SECRET")
+        out = [s for s in spans if s.label == "SECRET"]
+        group, end = [], 0  # what touches each other: (span, its place among the picked or -1)
+
+        def close():
+            last = max((n, s.label) for s, n in group)
+            if last[0] < 0:
+                out.extend(s for s, _ in group)
+            else:
+                out.extend(_cut(Span(group[0][0].start, end, last[1], "known"), holes))
+
+        for s, n in sorted([(s, -1) for s in spans if s.label != "SECRET"] + [(p, n) for n, p in enumerate(picked)], key=lambda x: (x[0].start, x[0].end)):
+            if group and s.start >= end:
+                close()
+                group = []
+            group.append((s, n))
+            end = max(end, s.end) if len(group) > 1 else s.end
+        if group:
+            close()
+        return out
+
+    def _known_label(self, value: str) -> str:
+        if value in self.secrets:
+            return "SECRET"
+        return self.chosen.get(" ".join(value.split()).casefold()) or ("USERNAME" if value in self.handles else "PERSON" if name_forms(value.title()) else "ID")
 
     def _promote(self, value: str) -> None:
         """From now on hide this value everywhere, also in texts already checked."""
@@ -300,7 +363,7 @@ class Engine:
     def _forget(self, value: str) -> None:
         forms = self._is_name(value) and name_forms(value)
         for cache in (self.sent, self.replies, self.tool_inputs):
-            for text in [t for t in cache if value in t or forms and re.search(forms, t)]:
+            for text in [t for t in cache if any(value in v or forms and re.search(forms, v) for v in readings(t))]:
                 del cache[text]
 
     def _models(self, text: str) -> list[Span]:
@@ -413,27 +476,29 @@ class Engine:
             words = sorted(self.strong, key=len, reverse=True)
             chosen_groups, other = {}, []
             for w in words:
-                if w.casefold() in self.chosen and not self._is_name(w) and not any(c.isspace() for c in w) and w.isascii():
-                    before = rf"(?:(?<!\d)|{ESCAPED})" if w[0].isdigit() else rf"(?:(?<![^\W\d_])|{ESCAPED}|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
+                if w.casefold() in self.chosen and not self._is_name(w) and w.isascii():
+                    before = r"(?<!\d)" if w[0].isdigit() else r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
                     after = r"(?!\d)" if w[-1].isdigit() else r"(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ]))"
-                    chosen_groups.setdefault((before, after), []).append(w.lower())
+                    chosen_groups.setdefault((before, after), []).append(" ".join(w.split()).lower())
                 else:
                     other.append(self._pattern(w))
-            branches = other + [f"{b}(?i:{privacy.trie_regex(vals)}){a}" for (b, a), vals in chosen_groups.items()]
+            # Apart from each other: in one pattern a short value could win over a longer one that begins at the same place.
+            kinds = ["|".join(other), "|".join(self._pattern(w) for w in words if w in self.secrets),
+                     *(f"{b}(?i:{privacy.words_regex(vals)}){a}" for (b, a), vals in chosen_groups.items())]
             if self.handles:
                 htrie = privacy.trie_regex(sorted(self.handles, key=len, reverse=True))
-                branches.append(rf"(?:(?<=[/@])|(?<=%2[Ff])|(?<=%40))(?:{htrie})(?![\w-])|(?:(?<![\w-])|{ESCAPED})(?:{htrie})(?=/|%2[Ff])")
-            self._strong_rx = re.compile("|".join(branches))
+                kinds.append(rf"(?<=[/@])(?:{htrie})(?![\w-])|(?<![\w-])(?:{htrie})(?=/)")
+            self._strong_rx = [re.compile(k) for k in kinds if k]
         if self.strong:
             tags = standalone_tags(text, self.by_tag)
-            known = [Span(m.start(), m.end(), "SECRET" if m[0] in self.secrets else (self.chosen.get(" ".join(m[0].split()).casefold()) or ("USERNAME" if m[0] in self.handles else "PERSON" if name_forms(m[0].title()) else "ID")), "known") for m in self._strong_rx.finditer(text)]
+            known, secrets_, picked = self._known(text)
             # A known secret beats any wider finding, which could otherwise be restored where secrets may not.
-            known_secrets = _apart([s for s in known if text[s.start:s.end] in self.secrets], tags)
-            holes = [(s.start, s.end) for s in known_secrets]
-            spans = [p for s in spans for p in _cut(s, holes)] + known_secrets
-            picked = [s for s in _apart(_overlapping(self._strong_rx, text, known), tags) if " ".join(text[s.start:s.end].split()).casefold() in self.chosen]
-            spans = self._absorb(spans, picked)
-            spans += _apart(known, tags + [(s.start, s.end) for s in spans])
+            secrets_ = _apart(secrets_, tags)
+            holes = [(s.start, s.end) for s in secrets_]
+            spans = self._absorb([p for s in spans for p in _cut(s, holes)] + secrets_, _apart(picked, tags))
+            known = _apart([p for s in known for p in _cut(s, holes)], tags)
+            spans = self._absorb(spans, _beyond(known, spans))
+            spans += _apart(known, [(s.start, s.end) for s in spans])
         parts, pos = [], 0
         for s in sorted(spans, key=lambda s: s.start):
             parts += [text[pos:s.start], self._tag(s.label, text[s.start:s.end])]
@@ -442,8 +507,8 @@ class Engine:
 
     def holds_secret(self, value: str) -> bool:
         """A PIN of a few digits may be part of any longer number by chance."""
-        return value in self.secrets or any(
-            s in value and (len(s) >= 6 or re.search(rf"(?<![^\W_])(?<!\d ){re.escape(s)}(?![^\W_]| \d)", value)) for s in self.secrets)
+        return any(v in self.secrets or any(
+            s in v and (len(s) >= 6 or re.search(rf"(?<![^\W_])(?<!\d ){re.escape(s)}(?![^\W_]| \d)", v)) for s in self.secrets) for v in readings(value))
 
     # -- placeholder -> real ------------------------------------------------
     def restore(self, text: str, labels=frozenset(LABELS), quote=None, also=frozenset(), secrets_too=False) -> str:

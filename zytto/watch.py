@@ -8,10 +8,12 @@ Logs are plaintext. Headers, account bodies and traffic outside the proxy are ex
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 from collections import Counter
@@ -73,22 +75,47 @@ def _hold(folder):
         else:
             import fcntl
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except OSError as e:
         file.close()
-        return None
+        if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.EDEADLK):
+            return None
+        raise
     return file
+
+
+def _delete_ended(folder) -> bool:
+    """False if it was written by 0.3.0b5 or older, which left no mark and may still be running."""
+    if not (folder / IN_USE).exists():
+        return not any(folder.iterdir())
+    if ended := _hold(folder):
+        ended.close()
+        for path in sorted(folder.iterdir(), key=lambda p: p.name == IN_USE):  # the mark goes last, or the rest would never be tried again
+            path.unlink()
+        folder.rmdir()
+    return True
 
 
 def new_log(root):
     """(folder for the requests of this session, what keeps it). Logs are plain text, so those of ended sessions are deleted."""
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    unmarked = 0
     with system.exclusive(root.with_suffix(".lock")):  # two sessions may start at the same time
-        for folder in [d for d in root.iterdir() if d.is_dir() and not d.is_symlink()]:
-            if held := _hold(folder):
-                held.close()
-                shutil.rmtree(folder, ignore_errors=True)
         folder = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=root))
-        return folder, _hold(folder)
+        try:
+            held = _hold(folder)
+        except OSError:
+            held = None
+        if not held:  # the next session would take it for an ended one
+            shutil.rmtree(folder, ignore_errors=True)
+            raise SystemExit(f"[zytto] The log in {root} cannot be locked on this disk. Start without --zytto-log")
+        for old in [d for d in root.iterdir() if d.is_dir() and not d.is_symlink() and d != folder]:
+            try:
+                unmarked += not _delete_ended(old)
+            except OSError as e:  # such as a file that is open in another program on Windows
+                print(f"[zytto] This old log could not be deleted ({type(e).__name__}): {old}", file=sys.stderr)
+    if unmarked:
+        print(f"[zytto] {unmarked} logs of older versions are still there. To delete them, close all sessions and run: zytto watch --clear", file=sys.stderr)
+    return folder, held
 
 
 def clear_logs():
@@ -163,7 +190,7 @@ def main(args):
     if "-h" in args or "--help" in args:
         print(__doc__)
         return 0
-    if set(args) - {"--history", "--clear", "--all"}:
+    if set(args) - {"--history", "--clear"}:
         raise SystemExit("Unknown option. See zytto watch --help")
     if "--clear" in args:
         clear_logs()

@@ -6,7 +6,7 @@ from functools import lru_cache
 
 from . import WINDOWS, rules
 
-from .policy import COMMON, PLACEHOLDER, _DOCUMENT
+from .policy import COMMON, PLACEHOLDER, _DOCUMENT, readings, unescaped
 
 _WORD = r"[A-ZÀ-Þ][^\W\d_]{2,}(?:['’-][^\W\d_]+)*"
 _TITLE = re.compile(r"\b(?i:dr|dott|prof|avv)\.?(?i:ssa\.?)?[ \t]+(" + _WORD + r")(?:[ ](" + _WORD + r"))?")
@@ -104,6 +104,25 @@ def leaks(engine, value) -> bool:
     return False
 
 
+def _units(text):
+    """The places of the pieces that Unicode normalization changes on their own, such as a letter with its accents."""
+    out, start = [], 0
+    for i in range(1, len(text)):
+        c = text[i]
+        if c < "\u0300" or not unicodedata.combining(c) and normalize(text[start:i] + c) == normalize(text[start:i]) + normalize(c):
+            out.append((start, i))
+            start = i
+    return out + [(start, len(text))] if text else out
+
+
+def _normal_view(view, starts, ends):
+    """A reading of the text, normalized, that still knows where everything comes from."""
+    if normalize(view) == view:
+        return view, starts, ends
+    units = [(normalize(view[a:b]), starts[a], ends[b - 1]) for a, b in _units(view)]
+    return "".join(u for u, _, _ in units), [a for u, a, _ in units for _ in u], [b for u, _, b in units for _ in u]
+
+
 def _found(whole, engine):
     """(start, end, label) of everything verify() would refuse in normalized text without placeholders."""
     with engine.lock:
@@ -111,20 +130,21 @@ def _found(whole, engine):
         secrets = {s for s in engine.secrets if len(s) >= 8}
     sec_rx, prot_rx = _verify_regexes(engine, secrets, set(chosen))
 
-    def label(a, b):
-        return chosen.get(" ".join(whole[a:b].split()).casefold(), "ID")
+    def label(text):
+        return chosen.get(" ".join(text.split()).casefold(), "ID")
 
     out = [(s.start, s.end, s.label) for s in rules.detect(whole, structured_only=True) if s.label in _STRUCTURED
            and not (s.label == "EMAIL" and whole[s.start:s.end].lower() in rules.PUBLIC_EMAILS)]
-    if sec_rx:
-        out += [(*m.span(), "SECRET") for m in sec_rx.finditer(whole)]
-    if prot_rx:
-        folded = [c.casefold() for c in whole]
-        at = [i for i, c in enumerate(folded) for _ in c]  # casefolding can lengthen the text
-        for m in prot_rx.finditer("".join(folded)):
-            a, b = at[m.start()], at[m.end() - 1] + 1
-            out.append((a, b, label(a, b)))
-    out += [(a, a + len(w), label(a, a + len(w))) for w, a in filename_words(whole) if w.casefold() in chosen]
+    for view, starts, ends in ((whole, None, None), *(_normal_view(*v) for v in unescaped(whole))):
+        found = [(*m.span(), "SECRET") for m in sec_rx.finditer(view)] if sec_rx else []
+        if prot_rx:
+            folded = [c.casefold() for c in view]
+            at = [i for i, c in enumerate(folded) for _ in c]  # casefolding can lengthen the text
+            for m in prot_rx.finditer("".join(folded)):
+                a, b = at[m.start()], at[m.end() - 1] + 1
+                found.append((a, b, label(view[a:b])))
+        out += found if starts is None else [(starts[a], ends[b - 1], name) for a, b, name in found]
+    out += [(a, a + len(w), label(w)) for w, a in filename_words(whole) if w.casefold() in chosen]
     return out
 
 
@@ -147,14 +167,15 @@ def mask_leaks(text, engine):
             inside = [x for x in merged if base <= x[0] and x[1] <= base + len(clean)]
             if inside:
                 changed, pos = True, 0
-                pieces = [normalize(c) for c in part.replace("\0", " ")]
-                if "".join(pieces) == clean:  # keep the original spelling, such as a ligature
-                    at = [n for n, c in enumerate(pieces) for _ in c] + [len(part)]
-                    source = part
+                # Keep the original spelling, such as a ligature or an accent written as a character of its own.
+                units = _units(part)
+                pieces = [normalize(part[a:b].replace("\0", " ")) for a, b in units]
+                if "".join(pieces) == clean:
+                    at, source = [unit for unit, c in zip(units, pieces) for _ in c], part
                 else:
-                    at, source = range(len(clean) + 1), clean
+                    at, source = [(0, len(part))] * len(clean), part  # never seen: hide all of it, so that it comes back exactly
                 for a, b, label in inside:
-                    first, last = at[a - base], at[b - base - 1] + 1
+                    first, last = at[a - base][0], at[b - base - 1][1]
                     if first < pos:
                         continue
                     with engine.lock:
@@ -325,10 +346,11 @@ def verify(body, engine):
     all_text = text + ("\0" + "\0".join(v for _, v in int_fields) if int_fields else "")
     fields = str_fields + int_fields
     sec_rx, prot_rx = _verify_regexes(engine, secrets, protected)
-    if sec_rx and sec_rx.search(all_text):
-        fail("sensitive value remaining in request", fields, lambda v: sec_rx.search(clean(v)))
-    if prot_rx and prot_rx.search(all_text.casefold()):
-        fail("protected value remaining in request", fields, lambda v: prot_rx.search(clean(v).casefold()))
+    whole = [normalize(v) for v in readings.__wrapped__(all_text)]  # the whole request is new each time: not worth keeping
+    if sec_rx and any(map(sec_rx.search, whole)):
+        fail("sensitive value remaining in request", fields, lambda v: any(sec_rx.search(normalize(x)) for x in readings(clean(v))))
+    if prot_rx and any(prot_rx.search(v.casefold()) for v in whole):
+        fail("protected value remaining in request", fields, lambda v: any(prot_rx.search(normalize(x).casefold()) for x in readings(clean(v))))
 
     def named(value):
         return any(word in protected for word in _file_words(value))
@@ -464,6 +486,11 @@ def trie_regex(items):
     return build(root)
 
 
+def words_regex(values):
+    """The same for values whose words may be apart by any space."""
+    return trie_regex(values).replace("\\ ", r"\s+")
+
+
 def _verify_regexes(engine, secrets, protected):
     sig = (len(secrets), len(protected), getattr(engine, "_verify_gen", 0))
     cached = getattr(engine, "_verify_cache", None)
@@ -472,18 +499,14 @@ def _verify_regexes(engine, secrets, protected):
     norm_sec = sorted({normalize(v) for v in secrets if v}, key=len, reverse=True)
     sec_rx = re.compile(trie_regex(norm_sec)) if norm_sec else None
     groups = {}
-    multi = []
     for raw_v in protected:
         v = normalize(raw_v).casefold()
         if not v.strip():
             continue
         left = r"(?<!\d)" if v[0].isdigit() else r"(?<![^\W\d_])"
         right = r"(?!\d)" if v[-1].isdigit() else r"(?![^\W\d_])"
-        if " " in v or "\t" in v or "\n" in v:
-            multi.append(left + r"\s+".join(map(re.escape, v.split())) + right)
-        else:
-            groups.setdefault((left, right), []).append(v)
-    branches = [f"{l}(?:{trie_regex(vals)}){r}" for (l, r), vals in groups.items()] + multi
+        groups.setdefault((left, right), []).append(" ".join(v.split()))
+    branches = [f"{l}(?:{words_regex(vals)}){r}" for (l, r), vals in groups.items()]
     prot_rx = re.compile("|".join(branches)) if branches else None
     engine._verify_cache = (sig, sec_rx, prot_rx)
     return sec_rx, prot_rx

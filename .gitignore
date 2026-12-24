@@ -10,6 +10,7 @@ __pycache__/
 *.pem
 *.key
 known.json
+state/
 credentials.json
 token.json
 bodies/

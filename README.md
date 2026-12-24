@@ -2,10 +2,11 @@
 
 # Zytto
 
-**Use Claude Code and Antigravity CLI without sending your private data to the AI.**<br>
-The AI works with placeholders. You see the real values.
+**Masks your private data before Claude Code and Antigravity CLI send it to the AI.**<br>
+The AI works with placeholders. You see the real values.<br>
+Beta: it finds most private data, [not all of it](https://github.com/webinadvance/zytto#how-much-it-catches).
 
-[![PyPI](https://img.shields.io/pypi/v/zytto?label=PyPI)](https://pypi.org/project/zytto/)
+[![PyPI](https://img.shields.io/pypi/v/zytto?label=PyPI&color=blue)](https://pypi.org/project/zytto/)
 [![Tests](https://github.com/webinadvance/zytto/actions/workflows/test.yml/badge.svg)](https://github.com/webinadvance/zytto/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/webinadvance/zytto/blob/main/LICENSE)
 
@@ -13,7 +14,7 @@ The AI works with placeholders. You see the real values.
 
 ## Install
 
-You need [Claude Code](https://code.claude.com/docs) or [Antigravity CLI](https://antigravity.google/docs/cli/overview), signed in, and about 3 GB of disk and memory.
+You need [Claude Code](https://code.claude.com/docs) or [Antigravity CLI](https://antigravity.google/docs/cli/overview), signed in, and about 3 GB of disk and memory. It runs on Linux (x86_64, aarch64), macOS 14 or newer on Apple silicon, and Windows (x64, ARM64).
 
 **Linux and macOS**
 
@@ -34,7 +35,7 @@ This installs the `zytto` command and two AI models that find private data toget
 | [Rizzo](https://huggingface.co/SoldaLabs/rizzo-pii-0.3B-onnx) | Italian data, names, phones, emails, documents | 0.6 GB |
 | [GLiNER2](https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi) | Names, companies, addresses, bank data, passwords | 1.2 GB |
 
-It asks if you also want PDFs and images. Later, `zytto update` installs the newest version.
+It asks if you also want PDFs and images. Later, `zytto update` installs the newest version, or shows the commands for it on Windows and with pip.
 
 ## Use
 
@@ -46,7 +47,7 @@ That's it. If a value is doubtful, a window asks you first. Both work as usual, 
 
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/how-it-works.gif" width="820" alt="Cartoon: a developer uses Claude Code as usual. A robot on their computer replaces a name, phone and password with placeholders. The AI cloud sees only placeholders, and the reply comes back with the real name.">
+<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/how-it-works.gif" width="820" alt="Cartoon: a developer uses Claude Code as usual. A robot on their computer replaces a name, phone and password with placeholders. The AI cloud sees placeholders, and the reply comes back with the real name.">
 
 </div>
 
@@ -60,7 +61,7 @@ That's it. If a value is doubtful, a window asks you first. Both work as usual, 
 
 | Command | What it does |
 |---|---|
-| `zytto claude --no-review` | Never asks, masks automatically |
+| `zytto claude --no-review` | Masks automatically, without questions about doubtful values |
 | `zytto claude --zytto-strict` | Also masks dates, places and partial names |
 | `zytto scan ./documents` | Choose what to hide before you start |
 | `zytto setup --documents` | Add PDFs and images later |
@@ -69,7 +70,7 @@ More in the [guide](https://github.com/webinadvance/zytto/blob/main/GUIDE.md), i
 
 ## How much it catches
 
-Private values in 300 public test documents that were not written for this tool and not used to tune it:
+Private values in 300 public test documents that were not written for this tool:
 
 | Documents | Masked by itself | Masked or asked | Got through |
 |---|---|---|---|
@@ -78,7 +79,7 @@ Private values in 300 public test documents that were not written for this tool 
 | English, finance | 92% | **94%** | 6% |
 | **All 1,243 values** | 91% | **94%** | 6% |
 
-"Asked" counts what the review window shows you, one or two questions per document. The rest got through. How this is counted, and how to repeat it, is in the [guide](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#how-much-it-catches).
+"Asked" counts what the review window offers to hide, one or two questions per document, so it needs your yes. The rest got through. How this is counted, and how to repeat it, is in the [guide](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#how-much-it-catches).
 
 ## Limits
 
@@ -87,6 +88,7 @@ Private values in 300 public test documents that were not written for this tool 
 
 - Only model requests that pass through the local proxy are checked.
 - Shell commands can receive real values that are not secrets. Read them before you approve.
+- Names of repositories and what a text is about stay visible.
 - Intel Macs are not supported.
 
-[Contributing](https://github.com/webinadvance/zytto/blob/main/CONTRIBUTING.md) · [MIT license](https://github.com/webinadvance/zytto/blob/main/LICENSE)
+[Contributing](https://github.com/webinadvance/zytto/blob/main/CONTRIBUTING.md) · [Report a security problem](https://github.com/webinadvance/zytto/blob/main/SECURITY.md) · [MIT license](https://github.com/webinadvance/zytto/blob/main/LICENSE)

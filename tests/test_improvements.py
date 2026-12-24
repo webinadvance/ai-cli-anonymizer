@@ -59,7 +59,7 @@ class RegressionTests(unittest.TestCase):
     def test_temporary_folders_are_not_passwords(self):
         from zytto.policy import filter_spans
         from zytto.spans import Span
-        apple = "609dj45d7gl546wl1mn7dsbh0000gn"
+        apple = "000ab12cd34ef56gh78ij90k0000gn"
 
         def kept(text, value):
             at = text.index(value)

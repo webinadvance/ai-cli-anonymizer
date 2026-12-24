@@ -1,4 +1,6 @@
 """Invented Italian/English texts of the kind a coding CLI sends.
+No person, company or number here is real. Tax codes, cards and bank accounts are computed, so that their check digits
+are valid. If one matches something real, it is by chance.
 
 «TYPE|value» marks what must be hidden. «OPT|value» may go either way (a city on its own,
 a card expiry) and is never counted. Everything else should stay readable.
@@ -73,7 +75,7 @@ Date:   Tue Dec 8 11:02:10 2026 +0100
     limit = 500
     if order_id in SKIP:
         return"""),
-    ("curl", False, """curl -s https://api.esempio.dev/v2/customers \\
+    ("curl", False, """curl -s https://api.esempio.test/v2/customers \\
   -H "Authorization: Bearer «SECRET|eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI5OTkifQ.FAKEsignatureFAKE»" \\
   -H "Accept: application/json\""""),
     ("anagrafica", False, """Il sig. «PERSON|Tommaso Quaglierini», nato a «OPT|Lucca» il «BIRTHDATE|14/03/1979», residente in «ADDRESS|Piazza del Carmine 6»,

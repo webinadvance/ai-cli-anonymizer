@@ -99,8 +99,8 @@ class ConnectorTests(unittest.TestCase):
         from zytto import rules
         card = "4000000000000000006"  # 19 digits, valid by chance
         self.assertTrue(rules.detect(card))
-        ids = {"cascade_id": "2c15ce02-65d5-4f34-873c-37edee052b67", "request_id": "55ee71ee-97c7-4b8f-a4dd-4e5c695f2226-0"}
-        body = {"requestId": f"agent/2c15ce02-65d5-4f34-873c-37edee052b67/{card}/1", "request": {"sessionId": card, "labels": dict(ids), "contents": [{"role": "user", "parts": [{"text": f"pay with {card}"}]}]}}
+        ids = {"cascade_id": "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb", "request_id": "cccccccc-4444-4555-8666-dddddddddddd-0"}
+        body = {"requestId": f"agent/aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb/{card}/1", "request": {"sessionId": card, "labels": dict(ids), "contents": [{"role": "user", "parts": [{"text": f"pay with {card}"}]}]}}
         agy.scan(body, Engine([], b"k" * 32))
         self.assertEqual((body["request"]["sessionId"], body["request"]["labels"]), (card, ids))
         self.assertTrue(body["requestId"].endswith(f"{card}/1"))

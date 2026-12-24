@@ -6,7 +6,9 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
-classifiers = ["Operating System :: POSIX :: Linux", "Operating System :: MacOS", "Operating System :: Microsoft :: Windows", "Development Status :: 4 - Beta"]
+classifiers = ["Operating System :: POSIX :: Linux", "Operating System :: MacOS", "Operating System :: Microsoft :: Windows", "Development Status :: 4 - Beta",
+               "Programming Language :: Python :: 3.12", "Environment :: Console", "Topic :: Security"]
+keywords = ["privacy", "pii", "pseudonymization", "masking", "claude-code", "antigravity", "proxy"]
 # Exact versions: installing as a tool does not use uv.lock, and other versions could detect differently.
 dependencies = [
     "gliner2[local]==2.2.0",
@@ -28,6 +30,9 @@ zytto = "zytto.cli:run"
 
 [project.urls]
 Homepage = "https://github.com/webinadvance/zytto"
+Guide = "https://github.com/webinadvance/zytto/blob/main/GUIDE.md"
+Issues = "https://github.com/webinadvance/zytto/issues"
+Releases = "https://github.com/webinadvance/zytto/releases"
 
 [build-system]
 requires = ["uv_build>=0.14,<0.15"]

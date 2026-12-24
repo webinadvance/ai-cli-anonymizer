@@ -175,7 +175,7 @@ class PrivacyTests(unittest.TestCase):
         from zytto import rules
         ts = next(x for x in range(1797959408000, 1797959408020) if rules.luhn(str(x)))
         req = {
-            "requestId": f"agent/27f87446-1cea-415c-b87e-073b15605112/{ts}/bc53bf36-bef2-47d5-bfc7-6a6ad3dfc4f0/1",
+            "requestId": f"agent/aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb/{ts}/cccccccc-4444-4555-8666-dddddddddddd/1",
             "request": {"contents": [{"role": "user", "parts": [{"text": "hello"}]}]},
         }
         agy.scan(req, self.engine)

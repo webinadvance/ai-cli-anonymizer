@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from zytto import agy, rules
+from zytto import agy, privacy, rules
 from zytto.claude_api import anonymize_request, restore_input
 from zytto.engine import Engine
 
@@ -39,7 +39,74 @@ class SessionLeakTests(unittest.TestCase):
         for value in ("48213", "ianchetti"):
             self.assertNotIn(value, sent)
         self.assertEqual(self.e.restore(sent).casefold(), link.casefold())
-        self.assertIn("148213", self.claude("order 148213 and 50%", "Bash"))  # still not inside another number
+        for number in ("order 148213 and 50%", "q=%3148213"):  # %31 is the digit 1: still not inside another number
+            self.assertEqual(self.claude(number, "Bash"), number)
+
+    def test_whole_values_in_encoded_links(self):
+        self.e.hide_always({"Blue River": "ORG", "Straße": "ID", "/srv/Aurora/report": "ID"})
+        self.e._tag("SECRET", "Harbor 42/blue")
+        self.e._promote("Harbor 42/blue")
+        for text, value in (("q=%2FBlue%20River", "River"), ("q=blue+river&x=1", "river"), ("q=%252FBlue%2520x Blue%20River", "%20River"), ("/strasse", "strasse"), ("q=%2Fstrasse", "strasse"),
+                            ("q=stra%C3%9Fe", "stra%"), ("f=%2Fsrv%2FAurora%2Freport", "Aurora"), ("f=%2fsrv%2faurora%2freport", "aurora"),
+                            ("p=Harbor%2042%2Fblue", "Harbor"), ("p=Harbor+42%2fblue", "Harbor"), ("p=Harbor%2042%2fblue", "arbor")):
+            with self.subTest(text):
+                sent, other = self.claude(text, "Bash"), self.gemini({"output": text})["output"]
+                self.assertEqual(sent, other)
+                self.assertNotIn(value, sent)
+                self.assertEqual(self.e.restore(sent, secrets_too=True, also=set(self.e.by_tag)), text)
+                if "arbor" in text:
+                    self.assertRegex(sent, "SECRET_")
+                    self.assertEqual(self.e.restore(sent, labels=frozenset({"ID", "ORG"})), sent)  # a secret stays hidden
+
+    def test_links_in_every_spelling(self):
+        def sent(text, *secrets_, **chosen):
+            e = Engine([], b"k" * 32)
+            self.addCleanup(e.pool.shutdown)
+            e.hide_always(chosen)
+            first = e.anonymize_many([(text, False)])[0]
+            e.anonymize_many([("", False)], list(secrets_))
+            again = privacy.mask_leaks(e.anonymize_many([(text, False)])[0], e)  # as every request goes out
+            for out in (first, again):
+                self.assertEqual(e.restore(out, secrets_too=True, also=set(e.by_tag)), text)
+            return e, first, again
+        self.assertNotRegex(sent("q=Harbor%2042!", "Harbor 42!")[2], "Harbor|2042")
+        self.assertNotRegex(sent("q=Harbor%2042%2fblue", "Harbor 42/blue")[2], "Harbor|2042|blue")
+        self.assertNotRegex(sent("q=%2FHarbor%2042%2Fblue", "Harbor 42/blue", Harbor="ID")[2], "Harbor|2042|blue")
+        for text, secret, choices in (("Rose Violet", "Rose Violet", {"Rose": "PERSON", "Rose Violet": "ORG"}), ("q=Cedar%2542Wind", "Cedar%42Wind", {}),
+                                      ("next=%3Fq%3DBright%2BHarbor", "Bright Harbor", {}), ("q=Dr.+Harbor", "Dr. Harbor", {}), ("q=Cafe%CC%81%20Noir", "Café Noir", {})):
+            with self.subTest(text):
+                e, _, out = sent(text, secret, **choices)
+                self.assertNotRegex(out, "Rose|Violet|Cedar|Bright|Harbor|Caf|Noir")
+                self.assertEqual(e.restore(out, labels=frozenset({"ID", "ORG", "PERSON"})), out)
+        e, _, _ = sent("elena+rose@violet.test")
+        self.assertNotIn("elena", e.anonymize_many([("q=elena%2Brose%40violet.test", False)])[0])
+        e, first, _ = sent("f=Harbor%2042%2Fblue", "Harbor 42/blue", **{"Harbor 42/blue": "ID"})
+        self.assertEqual(e.restore(first, labels=frozenset({"ID"})), first)  # made before it was known as a secret
+        sent("q=%2Fstrasse&f=cafe\u0301.txt", **{"Straße": "ID"})
+        e = Engine([], b"k" * 32)
+        self.addCleanup(e.pool.shutdown)
+        e.hide_always({"Straße": "ID"})
+        for name in ("cafe\u0301.txt", "\uff76\uff9e.txt", "\ufb01n.txt"):
+            text = f"q=%2Fstrasse&f={name}"
+            self.assertEqual(e.restore(privacy.mask_leaks(text, e)), text)
+
+    def test_a_password_with_a_space_after_a_path(self):
+        self.e._tag("SECRET", "Harbor 42/blue")
+        self.e._promote("Harbor 42/blue")
+        for text in ("see /srv/x/Harbor 42/blue now", "q=/SRV/AURORA/REPORT/Harbor 42/blue "):
+            sent = self.claude(text, "Bash")
+            self.assertNotRegex(sent, " 42|blue|Harbor")
+            self.assertEqual(self.e.restore(sent, secrets_too=True, also=set(self.e.by_tag)), text)
+
+    def test_many_chosen_values_are_fast(self):
+        import time
+        self.e.hide_always({"48213": "ID"})
+        took = []
+        for n in (4000, 16000):
+            start = time.perf_counter()
+            self.e.anonymize_many([("%2048213 " * n, False)])
+            took.append(time.perf_counter() - start)
+        self.assertLess(took[1], took[0] * 10 + .5)  # four times the text, not sixteen times the time
 
     def test_titles_of_windows(self):
         text = json.dumps(windows(tree=f"frame: {PAGE}"), ensure_ascii=False)

@@ -84,7 +84,7 @@ class EngineTests(unittest.TestCase):
         self.assertNotIn("Bertolazzi", out)
         self.assertIn("_Cover_Letter_EN.pdf", out)
         self.assertEqual(restore_input(e, "Read", {"file_path": out[:-8]})["file_path"], path)
-        for text in ("in/elena-bertolazzi", "elenabertolazzi.dev", "BERTOLAZZI Elena", "elena_bertolazzi_cv", "ls Elena_Bertolazzi_CV"):
+        for text in ("in/elena-bertolazzi", "elenabertolazzi.test", "BERTOLAZZI Elena", "elena_bertolazzi_cv", "ls Elena_Bertolazzi_CV"):
             self.assertNotIn("bertolazzi", e.anonymize_many([(text, False)])[0].lower(), text)
 
     def test_profile_and_email_handles(self):

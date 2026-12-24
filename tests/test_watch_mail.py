@@ -1,10 +1,11 @@
 import io
 import json
+import os
 import re
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,24 +17,63 @@ from zytto.proxy import Proxy
 
 class WatchTests(unittest.TestCase):
     def test_a_new_log_deletes_those_of_ended_sessions(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, redirect_stderr(io.StringIO()) as err:
             root = Path(d, "state/bodies")
-            before = root / "20261224-141332-old"  # written by a version without the mark
+            before = root / "20261224-141332-old"  # 0.3.0b5 wrote no mark: it may still be running
             before.mkdir(parents=True)
             (before / "0001.json").write_text("{}")
             first, held = watch.new_log(root)
-            self.assertEqual(list(root.iterdir()), [first])
+            self.assertEqual(set(root.iterdir()), {before, first})
+            self.assertIn("1 logs of older versions", err.getvalue())
             (first / "0001.json").write_text("{}")
             second, held_too = watch.new_log(root)
             self.assertTrue((first / "0001.json").exists())  # still running
             with patch.object(watch, "STATE", root.parent):
                 watch.clear_logs()
-            self.assertFalse((first / "0001.json").exists())
+            self.assertFalse((first / "0001.json").exists() or (before / "0001.json").exists())
             held.close()
+            err.truncate(0)
             third, held_last = watch.new_log(root)
-            self.assertEqual(set(root.iterdir()), {second, third})
+            self.assertEqual(set(root.iterdir()), {before, second, third})
+            self.assertNotIn("older versions", err.getvalue())
             for file in (held_too, held_last):
                 file.close()
+
+    def test_a_log_that_cannot_be_deleted_is_tried_again(self):
+        with tempfile.TemporaryDirectory() as d, redirect_stderr(io.StringIO()) as err:
+            old, held = watch.new_log(Path(d, "bodies"))
+            (old / "0001.json").write_text("{}")
+            held.close()
+            with patch.object(Path, "unlink", side_effect=PermissionError):
+                _, second = watch.new_log(Path(d, "bodies"))
+            self.assertIn("could not be deleted", err.getvalue())
+            self.assertTrue((old / "0001.json").exists() and (old / watch.IN_USE).exists())
+            _, third = watch.new_log(Path(d, "bodies"))
+            self.assertFalse(old.exists())
+            second.close()
+            third.close()
+
+    @unittest.skipIf(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, "needs permissions that hold")
+    def test_a_log_that_cannot_be_opened_does_not_stop_a_session(self):
+        with tempfile.TemporaryDirectory() as d, redirect_stderr(io.StringIO()) as err:
+            old, held = watch.new_log(Path(d, "bodies"))
+            held.close()
+            (old / watch.IN_USE).chmod(0o400)
+            shut = Path(d, "bodies", "shut")
+            shut.mkdir(mode=0)
+            try:
+                new, held = watch.new_log(Path(d, "bodies"))
+            finally:
+                shut.chmod(0o700)
+            held.close()
+            self.assertTrue(old.exists() and new.exists())
+            self.assertEqual(err.getvalue().count("could not be deleted"), 2)
+
+    def test_a_log_that_cannot_be_locked_is_not_started(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(watch, "_hold", return_value=None):
+            with self.assertRaisesRegex(SystemExit, "cannot be locked"):
+                watch.new_log(Path(d, "bodies"))
+            self.assertEqual(list(Path(d, "bodies").iterdir()), [])
 
     def test_complete_repeated_json_and_parallel_sessions(self):
         with tempfile.TemporaryDirectory() as d:

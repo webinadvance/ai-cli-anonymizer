@@ -1,0 +1,42 @@
+name: Missed or masked by mistake
+description: A private value was not found, or an ordinary word was masked
+labels: [detection]
+body:
+  - type: markdown
+    attributes:
+      value: "**Issues are public. Never paste the real value.** Replace it with an invented one of the same shape, and check that it still goes wrong."
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong?
+      options: [A private value was not masked, Something was masked that should stay]
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Invented example
+      description: The whole sentence or line, because the words around a value matter.
+      placeholder: "Refund for Elena Bertolazzi, customer code QX-4471-B"
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: expected
+    attributes:
+      label: Which part, and what is it?
+      placeholder: QX-4471-B is a customer code
+    validations:
+      required: true
+  - type: input
+    id: language
+    attributes:
+      label: Language of the text
+      placeholder: Italian
+  - type: input
+    id: version
+    attributes:
+      label: Zytto version and options
+      placeholder: 0.3.0b6, --zytto-strict
+    validations:
+      required: true

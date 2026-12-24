@@ -2,6 +2,7 @@
 and together with the values that the review window asks about ("+asked").
 
     uv run python -m bench.public FILE.json [how many]
+A document that the proxy refuses to send counts as hidden; the first line of the result says how many there were.
 FILE.json: [{"text": ..., "spans": [[start, end, label], ...]}, ...]
 A value counts as hidden only if every letter and digit of it is. Dates, times, amounts, places on their own and
 internal numbers of customers or employees are left visible on purpose, so they are not counted. For the same reason
@@ -18,7 +19,9 @@ from zytto.claude_api import anonymize_request
 from zytto.detectors import Gliner, Rizzo
 from zytto.engine import Engine
 from zytto.policy import COMMON, PLACEHOLDER, filter_spans
+from zytto.privacy import ResidualData
 from zytto.scan import candidates
+from zytto.shared import Blocked
 from zytto.spans import merge
 
 KINDS = {
@@ -48,7 +51,8 @@ def sent_spans(text, engine):
     anonymize_request(body, engine)
     sent, at, pos, spans, restored = body["messages"][0]["content"], 0, 0, [], []
     for m in PLACEHOLDER.finditer(sent):
-        value = engine.by_tag[m[0]]
+        if (value := engine.by_tag.get(m[0])) is None:
+            continue  # it was in the document
         at += m.start() - pos
         restored += [sent[pos:m.start()], value]
         spans.append((at, at + len(value)))
@@ -75,12 +79,12 @@ def main(path, count):
         masks = {k: covered(len(text), [(s.start, s.end) for s in merge(text, filter_spans(text, *v))]) for k, v in parts.items()}
         try:
             masks["all"] = covered(len(text), sent_spans(text, engine))
-        except Exception as e:  # the proxy would refuse to send it
+        except (Blocked, ResidualData) as e:  # the proxy would refuse to send it
             blocked += 1
             print("not sent:", type(e).__name__, e, file=sys.stderr)
             masks["all"] = [True] * len(text)
         asked = [c["value"] for c in candidates(engine, [text], []) if not c["sure"]]
-        places = [m.span() for v in asked for m in re.finditer(r"\s+".join(map(re.escape, v.split())), text, re.I)]
+        places = [m.span() for v in asked for m in re.finditer(rf"(?<![^\W_]){r'\s+'.join(map(re.escape, v.split()))}(?![^\W_])", text, re.I)]
         masks["+asked"] = [a or b for a, b in zip(masks["all"], covered(len(text), places))]
         questions += len([v for v in asked if any(not masks["all"][i] for m in re.finditer(re.escape(v), text) for i in range(*m.span()) if text[i].isalnum())])
         for start, end, label in doc["spans"]:

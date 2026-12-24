@@ -81,10 +81,10 @@ def install(target, digest, download):
             time.sleep(wait)
     else:
         raise SystemExit(f"Cannot download {target.name} ({type(error).__name__}). Check the connection and free disk space, "
-                         "then run zytto setup again. Finished files are kept.") from None
+                         "then run the same command again. Finished files are kept.") from None
     if not valid(part, digest):
         shutil.rmtree(tmp)
-        raise SystemExit(f"Unexpected data for {target.name}. Run zytto setup again.")
+        raise SystemExit(f"Unexpected data for {target.name}. Run the same command again.")
     part.replace(target)
     shutil.rmtree(tmp)
 
@@ -131,20 +131,21 @@ def ask(question, default):
 
 
 def add_programs(documents):
-    """Installs the programs beside the package. documents: the answer given on the command line, or None."""
+    """Installs the programs beside the package. documents: the answer given on the command line, or None. True if PDFs and images were wanted."""
     if window_missing():
         if ask("The review window needs xterm and less. Install them?", True):
             run_all(commands(False), "xterm and less")
         else:
             print("The review window needs less and one of kitty, alacritty, foot or xterm. Install them, or start sessions with --no-review.")
     if not documents_missing():
-        return
+        return False
     if documents is None:
         documents = ask("Also read PDFs and images? This installs Poppler and Tesseract.", False)
     if documents:
         run_all(commands(True), "Poppler and Tesseract")
     else:
         print("PDFs and images are off. To add them later: zytto setup --documents")
+    return bool(documents)
 
 
 def run_all(todo, what):
@@ -200,17 +201,25 @@ def download_models(ocr_only=False):
 
 def main(args):
     if len(args) > 1 or not set(args) <= {"--documents", "--no-documents", "--ocr-only"}:
-        raise SystemExit("Usage: zytto setup [--documents | --no-documents]")
+        raise SystemExit("Usage: zytto setup [--documents | --no-documents | --ocr-only]\n--ocr-only: only what the unit tests need, without the two models")
     if (platform.system(), platform.machine()) not in FZF:
         raise SystemExit(f"{platform.system()} on {platform.machine()} is not supported")
     ocr_only = args == ["--ocr-only"]
+    wanted = False
     if not ocr_only:
-        add_programs({"--documents": True, "--no-documents": False}.get("".join(args)))
-    print(f"Models: {ROOT} (about 1.9 GB, only missing files are downloaded)", flush=True)
+        wanted = add_programs({"--documents": True, "--no-documents": False}.get("".join(args)))
+    print(f"Models: {ROOT} ({'OCR data and fzf only' if ocr_only else 'about 1.9 GB'}, only missing files are downloaded)", flush=True)
     try:
         download_models(ocr_only)
     except KeyboardInterrupt:
-        raise SystemExit("\nInterrupted. Run zytto setup again to continue. Finished files are kept.") from None
+        raise SystemExit(f"\nInterrupted. To continue: {' '.join(['zytto setup', *args])}. Finished files are kept.") from None
+    missing = documents_missing()
+    if ocr_only:
+        print(f"The unit tests also need {', '.join(missing)}: install Tesseract and Poppler." if missing else "Ready for the unit tests. For sessions, run zytto setup.")
+        return 0
+    if wanted and missing and not WINDOWS:  # Windows finds them in a new terminal
+        off = " and ".join(what for what, programs in (("PDFs", missing), ("images", [t for t in missing if t == "tesseract"])) if programs)
+        print(f"Still missing: {', '.join(missing)}. Without them {off} cannot be read, or only in part. Everything else works.")
     if not (shutil.which("claude") or shutil.which("agy")):
         print("Install Claude Code or agy and sign in before you start a session.")
     print(f"Ready: zytto {version('zytto')}. Start with: zytto {'claude' if shutil.which('claude') or not shutil.which('agy') else 'agy'}")

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+from array import array
+from functools import lru_cache
 
 from .rules import DUMMY, PUBLIC_EMAILS, _TYPES, _public_ip, _secret_value
 from .spans import Span, grow_to_word
@@ -20,6 +22,80 @@ claude claude-code anthropic openai codex agy antigravity github gitlab google m
 opus sonnet haiku localhost example none null true false password secret token assistant human system
 agent subagent client customer developer engineer owner reviewer author cliente utente sviluppatore""".split())
 COMMON |= {"claude code", "visual studio code", "github actions", "john doe", "jane doe", "google deepmind", "deepmind", "gemini", "nano banana", "antigravity cli", "zytto"}
+
+
+_ESCAPES = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
+_PLUS = re.compile(r"(?<=\S)\+(?=\S)")
+
+
+def _once(text: str) -> tuple[str, array, array]:
+    """One level of %XX read, with the start and end in the text of each character."""
+    out, starts, ends, pos = [], array("L"), array("L"), 0
+    for m in [*_ESCAPES.finditer(text), None]:
+        start = m.start() if m else len(text)
+        out.append(text[pos:start])
+        starts.extend(range(pos, start))
+        ends.extend(range(pos + 1, start + 1))
+        if not m:
+            break
+        data, i, pos = bytes.fromhex(m[0].replace("%", "")), 0, m.end()
+        while i < len(data):
+            size = 1 if data[i] < 0xC0 else 2 if data[i] < 0xE0 else 3 if data[i] < 0xF0 else 4
+            try:
+                char = data[i:i + size].decode()
+            except UnicodeDecodeError:
+                char, size = "\ufffd", 1
+            out.append(char)
+            starts.append(start + 3 * i)
+            ends.append(start + 3 * (i + size))
+            i += size
+    return "".join(out), starts, ends
+
+
+def _levels(text: str, once) -> list:
+    """text and what is left when its escapes are read once, twice and three times. At each level a + can also be a space."""
+    out, level = [], text
+    for _ in range(4):
+        spaced_out = once(level, True)
+        out += [level, spaced_out, once(spaced_out, False)]
+        following = once(level, False)
+        if following is level:
+            break
+        level = following
+    return out
+
+
+@lru_cache(16)
+def unescaped(text: str) -> tuple[tuple[str, array, array], ...]:
+    """How a text can be read when it is part of a link, with the start and end in the text of each character. Empty if only one way."""
+    if "+" not in text and not _ESCAPES.search(text):
+        return ()
+
+    def once(view, plus):
+        old, starts, ends = view
+        if plus:
+            new = _PLUS.sub(" ", old)
+            return view if new == old else (new, starts, ends)
+        if not _ESCAPES.search(old):
+            return view
+        new, a, b = _once(old)
+        return new, array("L", (starts[i] for i in a)), array("L", (ends[i - 1] for i in b))
+
+    views = {v[0]: v for v in _levels((text, array("L", range(len(text))), array("L", range(1, len(text) + 1))), once)}
+    del views[text]
+    return tuple(views.values())
+
+
+def _reading(text: str, plus: bool) -> str:
+    if plus:
+        return _PLUS.sub(" ", text) if "+" in text else text
+    return _ESCAPES.sub(lambda m: bytes.fromhex(m[0].replace("%", "")).decode("utf-8", "replace"), text) if _ESCAPES.search(text) else text
+
+
+@lru_cache(4096)  # asked again for every cached text when a new value is found
+def readings(text: str) -> tuple[str, ...]:
+    """The text and the same readings, without the places, which is much faster."""
+    return tuple(dict.fromkeys(_levels(text, _reading))) if "+" in text or "%" in text else (text,)
 
 
 def standalone_tags(text: str, known) -> list[tuple[int, int]]:
