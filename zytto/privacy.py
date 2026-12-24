@@ -384,7 +384,8 @@ _PATH = re.compile(
     r"""(?:[^\s"'<>|\x00-\x1f]+?(?:[ \t]+(?![~/]|[a-zA-Z]:)[^\s"'<>|\x00-\x1f]+?){0,24}?"""
     r"""(?=\.[A-Za-z][\w]{0,15}(?![\w/\\-]|\.\w))|[^\s"'<>|\x00-\x1f]+)"""
 )
-_RELATIVE = re.compile(r"""(?<![\w./:@-])(?:[\w.-]+[/\\])+[\w.-]+(?=\.[a-zA-Z]\w{0,14}\b)""")
+# At most 40 folders: in a long list with \n between the names, every name would otherwise be tried up to the end of the list.
+_RELATIVE = re.compile(r"""(?<![\w./:@-])(?:[\w.-]+[/\\]){1,40}[\w.-]+(?=\.[a-zA-Z]\w{0,14}\b)""")
 
 
 def normalize(text):
@@ -441,7 +442,7 @@ def path_stems(text):
         end = _through_spaces(text, m.start(), m.start() + len(found))
         found = text[m.start():end]
         stem = found.rstrip('.,;:)]}')
-        if len(stem) < 3 or PLACEHOLDER.search(stem):
+        if not 3 <= len(stem) <= 4096 or PLACEHOLDER.search(stem):  # no system has longer paths: this is data in base64
             continue
         if stem.startswith('/') and '/' not in stem[1:] and not text[end:].startswith('.'):
             continue  # a slash command
@@ -504,9 +505,9 @@ def trie_regex(items):
     return build(root)
 
 
-def words_regex(values):
-    """The same for values whose words may be apart by any space."""
-    return trie_regex(values).replace("\\ ", r"\s+")
+def words_regex(values, gap=r"\s+"):
+    """The same for values whose words may be apart by any space, or by gap."""
+    return trie_regex(values).replace("\\ ", gap)
 
 
 def _verify_regexes(engine, secrets, protected):

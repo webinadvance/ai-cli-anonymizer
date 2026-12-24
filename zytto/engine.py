@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import MODELS, STATE, rules, privacy
-from .policy import (LABELS, PLACEHOLDER, as_read, filter_spans, handle_of, is_weak, name_forms, readings, spaced, standalone_tags,
+from .policy import (LABELS, NAME_GAP, PLACEHOLDER, as_read, filter_spans, handle_of, is_weak, name_forms, name_orders, readings, spaced, standalone_tags,
                      unescaped)
 from .spans import Span, merge
 
@@ -149,10 +149,11 @@ def _overlapping(rx: re.Pattern, text: str, known: list[Span]) -> list[Span]:
     for s in known:
         out.append(s)
         pos, end = max(s.start + 1, reach), s.end  # what begins before reach has been seen with the one before
-        while pos < end and (m := rx.search(text, pos, end + 5000)) and m.start() < end:  # not to the end of a long text for each of them
-            out.append(Span(m.start(), m.end(), s.label, "known"))
-            end = max(end, m.end())
-            pos = m.start() + 1
+        while pos < end:  # one place at a time: a search would go on far beyond the end, for each of thousands of values
+            if m := rx.match(text, pos):
+                out.append(Span(pos, m.end(), s.label, "known"))
+                end = max(end, m.end())
+            pos += 1
         reach = max(reach, end)
     return out
 
@@ -206,6 +207,15 @@ def expanded_choices(values: dict[str, str]) -> dict[str, str]:
         if label in ("PERSON", "FULLNAME") and re.fullmatch(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", last) and len(last) >= 3:
             expanded.setdefault(last, "PERSON")
     return expanded
+
+
+_ALONE = r"(?<![^\W_])", r"(?![^\W_])"
+
+
+def _edges(value: str) -> tuple[str, str]:
+    """What may stand around a value the user picked: digits too, as in ProfRossi2024.pdf, but it is not a part of another word."""
+    return (r"(?<!\d)" if value[0].isdigit() else r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))",
+            r"(?!\d)" if value[-1].isdigit() else r"(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ]))")
 
 
 class Engine:
@@ -313,13 +323,42 @@ class Engine:
             # Long secrets also match inside longer words, such as KEY_backup.
             if value in self.secrets and len(value) >= 8:
                 return re.escape(value)
-            return rf"(?<![^\W_])(?:{forms or re.escape(value)})(?![^\W_])"
-        # What the user picked is also found next to digits and in ProfRossi2024.pdf, but not inside another word.
+            return f"{_ALONE[0]}(?:{forms or re.escape(value)}){_ALONE[1]}"
         words = "(?i:" + r"\s+".join(re.escape(w) for w in value.split()) + ")" + (f"|{forms}" if forms else "")
-        before = r"(?<!\d)" if value[0].isdigit() else r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
-        after = r"(?!\d)" if value[-1].isdigit() else r"(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ]))"
+        before, after = _edges(value)
         first = "" if forms else f"(?=(?i:{re.escape(value.split()[0][0])}))"  # with many choices, most places fail here at once
-        return rf"{first}{before}(?:{words}){after}"
+        return f"{first}{before}(?:{words}){after}"
+
+    def _patterns(self) -> list[re.Pattern]:
+        """Every value to hide wherever it stands. There can be thousands, all tried at every place of a text, so those with
+        the same edges share one prefix tree. The groups stay apart: in one pattern a short value could win over a longer one."""
+        groups: dict[tuple, list[str]] = {}  # (before, after, flags, what may stand between two words) -> values
+        single = []
+        for value in sorted(self.strong, key=lambda v: (-len(v), v)):  # always in the same order, so that a result never depends on chance
+            chosen = value.casefold() in self.chosen
+            orders = self._is_name(value) and name_orders(value)
+            if value in self.secrets and len(value) >= 8:
+                groups.setdefault(("", "", "", None), []).append(value)
+                if not chosen:
+                    continue
+            if (chosen or orders) and not value.isascii():  # other letters can change their number with their case
+                single.append(self._pattern(value))
+            elif chosen or orders:
+                edges = _edges(value) if chosen else _ALONE
+                if chosen:
+                    groups.setdefault((*edges, "i", r"\s+"), []).append(" ".join(value.split()).lower())
+                if orders:
+                    groups.setdefault((*edges, "i", NAME_GAP), []).extend(o.lower() for o in orders)
+            else:
+                groups.setdefault((*_ALONE, "", None), []).append(value)
+        out = [f"{before}(?{flags}:{privacy.words_regex(values, gap) if gap else privacy.trie_regex(values)}){after}"
+               for (before, after, flags, gap), values in groups.items()]
+        if single:
+            out.append("|".join(sorted(single, key=len, reverse=True)))
+        if self.handles:
+            handles = privacy.trie_regex(self.handles)
+            out.append(rf"(?<=[/@])(?:{handles})(?![\w-])|(?<![\w-])(?:{handles})(?=/)")
+        return [re.compile(p) for p in out]
 
     def _known(self, text: str) -> tuple[list[Span], list[Span], list[Span]]:
         """Every known value, also as a link writes it. Then all secrets and all choices, those that begin inside another value included."""
@@ -345,20 +384,21 @@ class Engine:
         """Widen what the user picked over any finding it touches, so that no part of it stays visible."""
         holes = sorted((s.start, s.end) for s in spans if s.label == "SECRET")
         out = [s for s in spans if s.label == "SECRET"]
-        group, end = [], 0  # what touches each other: (span, its place among the picked or -1)
+        group, end = [], 0  # what touches each other: (span, did the user pick it)
 
         def close():
-            last = max((n, s.label) for s, n in group)
-            if last[0] < 0:
-                out.extend(s for s, _ in group)
+            chosen = [s for s, is_picked in group if is_picked]
+            if chosen:  # the longest one says what it is: Zanotti may be a person, Falegnameria Zanotti is not
+                label = max(chosen, key=lambda s: s.end - s.start).label
+                out.extend(_cut(Span(group[0][0].start, end, label, "known"), holes))
             else:
-                out.extend(_cut(Span(group[0][0].start, end, last[1], "known"), holes))
+                out.extend(s for s, _ in group)
 
-        for s, n in sorted([(s, -1) for s in spans if s.label != "SECRET"] + [(p, n) for n, p in enumerate(picked)], key=lambda x: (x[0].start, x[0].end)):
+        for s, is_picked in sorted([(s, False) for s in spans if s.label != "SECRET"] + [(p, True) for p in picked], key=lambda x: (x[0].start, x[0].end)):
             if group and s.start >= end:
                 close()
                 group = []
-            group.append((s, n))
+            group.append((s, is_picked))
             end = max(end, s.end) if len(group) > 1 else s.end
         if group:
             close()
@@ -493,22 +533,7 @@ class Engine:
 
     def _replace(self, text: str, spans: list[Span]) -> str:
         if self.strong and self._strong_rx is None:
-            words = sorted(self.strong, key=len, reverse=True)
-            chosen_groups, other = {}, []
-            for w in words:
-                if w.casefold() in self.chosen and not self._is_name(w) and w.isascii():
-                    before = r"(?<!\d)" if w[0].isdigit() else r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
-                    after = r"(?!\d)" if w[-1].isdigit() else r"(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ]))"
-                    chosen_groups.setdefault((before, after), []).append(" ".join(w.split()).lower())
-                else:
-                    other.append(self._pattern(w))
-            # Apart from each other: in one pattern a short value could win over a longer one that begins at the same place.
-            kinds = ["|".join(other), "|".join(re.escape(w) if len(w) >= 8 else self._pattern(w) for w in words if w in self.secrets),
-                     *(f"{b}(?i:{privacy.words_regex(vals)}){a}" for (b, a), vals in chosen_groups.items())]
-            if self.handles:
-                htrie = privacy.trie_regex(sorted(self.handles, key=len, reverse=True))
-                kinds.append(rf"(?<=[/@])(?:{htrie})(?![\w-])|(?<![\w-])(?:{htrie})(?=/)")
-            self._strong_rx = [re.compile(k) for k in kinds if k]
+            self._strong_rx = self._patterns()
         if self.strong:
             tags = standalone_tags(text, self.by_tag)
             known, secrets_, picked = self._known(text)

@@ -146,12 +146,21 @@ def spaced(text: str) -> str:
 _NAME = re.compile(r"[A-ZÀ-Þ][^\W\d_]+(?:[ _.-]+[A-ZÀ-Þ][^\W\d_]+){1,3}")
 
 
-def name_forms(value: str) -> str | None:
-    """A pattern for the other ways to write a full name: mario-rossi, MarioRossi, ROSSI Mario."""
+NAME_GAP = r"[\s_.+-]{0,2}"
+
+
+def name_orders(value: str) -> tuple[str, str] | None:
+    """The words of a full name with one space between them, as it is and with the first one last. None if it is not one."""
     if not _NAME.fullmatch(value):
         return None
-    words = [re.escape(w) for w in re.split(r"[ _.-]+", value)]
-    return "(?i:" + "|".join(r"[\s_.+-]{0,2}".join(w) for w in (words, words[1:] + words[:1])) + ")"
+    words = re.split(r"[ _.-]+", value)
+    return " ".join(words), " ".join(words[1:] + words[:1])
+
+
+def name_forms(value: str) -> str | None:
+    """A pattern for the other ways to write a full name: mario-rossi, MarioRossi, ROSSI Mario."""
+    orders = name_orders(value)
+    return orders and "(?i:" + "|".join(NAME_GAP.join(map(re.escape, o.split(" "))) for o in orders) + ")"
 
 
 _ROLES = set("""support contact contatti noreply no-reply hello sales marketing amministrazione assistenza office press

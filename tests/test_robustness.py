@@ -22,6 +22,29 @@ class RobustnessTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
+    def test_large_tool_results_do_not_stop_the_session(self):
+        words = [f"{a}{b}{c}{d}" for a in "bcdfg" for b in "aeiou" for c in ("lm", "rst", "nd", "x", "tt") for d in ("ano", "ero", "ina", "olo", "uso", "eto", "ica", "ale")]
+        results = {
+            "a list with escaped line breaks": "\\n".join(words * 10),
+            "a log": "\n".join(f"10:00 INFO 10.0.{i % 250}.{i // 250} user={w}{i} GET /{w}/{i}" for i, w in enumerate(words * 3)),
+            "a list of people": "\n".join(f"{a.title()} {b.title()},{a}.{b}@postaprova.test,333{i:07}" for i, (a, b) in enumerate(zip(words, words[::-1]))),
+            "base64": "+/" + "aB3d" * 100_000,
+        }
+        for name, text in results.items():
+            with self.subTest(name):
+                engine, start = Engine([], b"k" * 32), time.monotonic()
+                for _ in range(2):
+                    sent = engine.anonymize_many([(text, False)], (), {text})[0]
+                    privacy.leaks(engine, sent)
+                self.assertLess(time.monotonic() - start, 5)  # each took between 10 seconds and minutes
+                self.assertEqual(engine.restore(sent), text)
+
+    def test_the_longest_picked_value_says_what_it_is(self):
+        for text in ("from FALEGNAMERIA ZANOTTI", "?from=Falegnameria+Zanotti", "?from=Falegnameria%20Zanotti"):
+            engine = Engine([], b"k" * 32)
+            engine.hide_always({"Zanotti": "PERSON", "Falegnameria Zanotti": "ORG"})
+            self.assertRegex(engine.anonymize_many([(text, False)])[0], r"from.ORG_\w{8}$")
+
     def test_original_text_never_goes_through_a_configured_proxy(self):
         _, env = claude.ADAPTER.command("claude", [], "http://127.0.0.1:9", self.root)
         settings = json.loads((self.root / "settings.json").read_text())["env"]  # these win over the user's settings
