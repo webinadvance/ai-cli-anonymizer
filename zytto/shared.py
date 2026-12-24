@@ -11,7 +11,7 @@ import re
 
 from . import WINDOWS, rules
 from .approve import FIELDS, SERVER, WINDOW_KEYS
-from .engine import Engine
+from .engine import Engine, long_title
 from .policy import LABELS, LOCAL_TOOLS, PLACEHOLDER, SHELL_TOOLS, visible_labels
 from .privacy import _PROTOCOL_KEYS, has_structured, leaks, mask_leaks, mask_typed, path_stems
 from .rules import SECRET_KEY, SHORT_CODE_KEY, _secret_value, number_label
@@ -177,15 +177,30 @@ _MARKED = re.compile(r"""\b(?:window_id|wm_class|initialTitle)\\*["']""")
 _TITLE_KEYS = ("title", "initialTitle", "window_title")
 _TITLE = re.compile(r"""((\\{0,7})")(?:title|initialTitle|window_title)\1\s*:\s*\1(?:(.*?(?<!\\)(?:\\\\)*)\1|(.*))""")
 _HYPRCTL = re.compile(r"(?m)^(?:Window [0-9a-f]+ -> (.+):|\s+(?:title|initialTitle): (.+?))[ \t\r]*$")  # hyprctl without -j
-_START = re.compile(r"\{")
+_OBJECT = re.compile(r"""\{(\s*\\*"[\w$ -]{1,60}\\*"\s*:)?""")
+_WHOLE = re.compile(r"""\s*(?:[{\[]|\\*"[\s\\"rnt]*[{\[])""")  # JSON, or JSON kept as a string of JSON
+_STRING = re.compile(r'"(?:[^"\\]++|\\.)*+"')
+
+
+class _Pairs(list):
+    """A JSON object as (key, value) in the order of the text, repeated keys included."""
 
 
 class _Windows:
-    """The title of a window can be a private page or a document, in words that no model takes for personal data."""
+    """The title of a window can be a private page or a document, in words that no model takes for personal data.
+    In JSON only the strings that hold a title are written anew: everything else stays as it was, to the last digit."""
 
     def __init__(self, engine: Engine):
         self.engine = engine
         self.titles: dict[str, str] = {}  # real title -> placeholder
+        self.repeated: re.Pattern | None = None  # set for the second round
+
+    def hide(self, result) -> None:
+        self.node(result)
+        if long := sorted(filter(long_title, self.titles), key=len, reverse=True):
+            # The same result can repeat a title, as the name of a frame.
+            self.repeated = re.compile("|".join(map(re.escape, long)))
+            self.node(result)
 
     def tag(self, title: str) -> str:
         if not title.strip() or PLACEHOLDER.fullmatch(title):
@@ -193,65 +208,71 @@ class _Windows:
         self.titles[title] = self.engine.tag_field("ID", title)
         return self.titles[title]
 
+    def value(self, value: str, key, window: bool) -> str:
+        return self.tag(value) if window and key in _TITLE_KEYS else self.text(value)
+
     def node(self, node) -> None:
-        """Data as it is: only the titles of windows change, never names of fields or numbers."""
-        window = isinstance(node, dict) and _WINDOW_MARKS & node.keys()
+        window = isinstance(node, dict) and not _WINDOW_MARKS.isdisjoint(node)
         for key, value in list(node.items() if isinstance(node, dict) else enumerate(node)):
             if isinstance(value, str):
-                node[key] = self.tag(value) if window and key in _TITLE_KEYS else self.text(value)
+                node[key] = self.value(value, key, window)
             elif isinstance(value, (dict, list)):
                 self.node(value)
 
-    def text(self, text: str) -> str:
-        if "initialTitle: " in text:
-            text = _HYPRCTL.sub(lambda m: _put(m, 1 if m[1] else 2, self.tag(m[1] or m[2])), text)
-        if not _MARKED.search(text):
+    def strings(self, node):
+        """For every string of parsed JSON, in the order of the text: what replaces it, or None."""
+        window = isinstance(node, _Pairs) and any(k in _WINDOW_MARKS for k, _ in node)
+        for key, value in node if isinstance(node, _Pairs) else ((None, v) for v in node):
+            if isinstance(node, _Pairs):
+                yield None  # the key
+            if isinstance(value, str):
+                new = self.value(value, key, window)
+                yield None if new == value else new
+            elif isinstance(value, list):
+                yield from self.strings(value)
+
+    def json(self, text: str, data) -> str:
+        new = list(self.strings(data))
+        if not any(x is not None for x in new):
             return text
-        data = _parsed(text)
-        if data is not None:
-            return _changed(text, data, self.node)
+        turn = iter(new)
+        return _STRING.sub(lambda m: m[0] if (x := next(turn)) is None else json.dumps(x, ensure_ascii=False), text)
+
+    def text(self, text: str) -> str:
+        if self.repeated is None and "initialTitle: " in text:
+            text = _HYPRCTL.sub(lambda m: _put(m, 1 if m[1] else 2, self.tag(m[1] or m[2])), text)
+        if self.repeated is None and not _MARKED.search(text):
+            return text
+        whole = _WHOLE.match(text)
+        if whole:
+            try:
+                data = json.loads(text, object_pairs_hook=_Pairs)
+                return self.json(text, data if isinstance(data, list) else [data])
+            except (ValueError, RecursionError):
+                pass
+        if self.repeated:
+            return self.repeated.sub(lambda m: self.titles[m[0]], text)
         # Something else around the data, or its end is missing: every complete object is read by itself.
-        out, pos, at = [], 0, 0
-        decoder = json.JSONDecoder()
-        while m := _START.search(text, at):
+        out, pos, at, cut = [], 0, 0, bool(whole)
+        decoder = json.JSONDecoder(object_pairs_hook=_Pairs)
+        while m := _OBJECT.search(text, at):
             try:
                 data, at = decoder.raw_decode(text, m.start())
             except (ValueError, RecursionError):
-                at = m.start() + 1
+                at, cut = m.start() + 1, cut or bool(m[1])
                 continue
             piece = text[m.start():at]
             if _MARKED.search(piece):
-                out += [text[pos:m.start()], _changed(piece, data, self.node)]
+                out += [text[pos:m.start()], self.json(piece, data)]
                 pos = at
         out.append(text[pos:])
-        if len(out) > 1 or text.lstrip()[:1] in ("{", "["):  # an object that was cut off
+        if cut:
             out[::2] = [_TITLE.sub(self.cut_off, part) for part in out[::2]]
         return "".join(out)
 
     def cut_off(self, m: re.Match) -> str:
         group = 3 if m[3] is not None else 4
         return _put(m, group, self.tag(_unescaped(m[group], len(m[2]))))
-
-
-def _parsed(text: str):
-    if text.lstrip()[:1] not in ("{", "["):
-        return None
-    try:
-        data = json.loads(text)
-    except (ValueError, RecursionError):
-        return None
-    return data if isinstance(data, (dict, list)) else None
-
-
-def _changed(text: str, data, change) -> str:
-    """text itself when nothing in its data changed, or else the data written the same way."""
-    before = _canon(data)
-    change(data)
-    if _canon(data) == before:
-        return text
-    if "\n" in text.strip():
-        return json.dumps(data, ensure_ascii=False, indent=2)
-    return json.dumps(data, ensure_ascii=False, separators=(", ", ": ") if '": ' in text else (",", ":"))
 
 
 def _put(m: re.Match, group: int, new: str) -> str:
@@ -271,7 +292,7 @@ def _unescaped(raw: str, slashes: int) -> str:
 def hide_windows(engine: Engine, result, server: str | None = None) -> None:
     """result: a list or dict that holds what a tool answered. server: the MCP server that did, which may get its titles back."""
     windows = _Windows(engine)
-    windows.node(result)
+    windows.hide(result)
     if windows.titles and server:
         with engine.lock:
             engine.given_by.setdefault(server, set()).update(windows.titles.values())
@@ -395,10 +416,21 @@ def restore_input(engine: Engine, tool: str, original, declared: str | None = No
     shown = walk(original)
     if tool in FIELDS and isinstance(original, dict) and isinstance(original.get(FIELDS[tool]), str):
         shown[FIELDS[tool]] = engine.restore(original[FIELDS[tool]], labels, None, typing)
-    if shown != original and not has_structured("\0".join(_texts(original))):
-        with engine.lock:
-            engine.tool_inputs[_canon(shown)] = original
+    if shown != original:
+        written = "\0".join(_texts(original))
+        sent = original if not has_structured(written) else _masked(engine, original) if engine.holds_field(written) else None
+        if sent is not None:
+            with engine.lock:
+                engine.tool_inputs[_canon(shown)] = sent
     return shown
+
+
+def _masked(engine: Engine, node):
+    if isinstance(node, str):
+        return mask_leaks(node, engine)
+    if isinstance(node, dict):
+        return {k: _masked(engine, v) for k, v in node.items()}
+    return [_masked(engine, v) for v in node] if isinstance(node, list) else node
 
 
 def _window_number(engine: Engine, tool: str, key, value) -> int | None:

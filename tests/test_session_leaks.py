@@ -55,6 +55,10 @@ class SessionLeakTests(unittest.TestCase):
                     self.assertEqual(self.e.restore(json.loads(sent)["x"][0]["title"]), title)
         nested = json.dumps({"result": json.dumps(windows())})
         self.assertNotIn("Aurora", self.claude(nested))
+        kept = json.dumps(json.dumps(windows(), ensure_ascii=False))
+        self.assertNotIn("Aurora", self.claude(kept))
+        self.assertEqual(self.e.restore(json.loads(json.loads(self.claude(kept)))["windows"][0]["title"]), PAGE)
+        self.assertNotIn("Aurora", self.claude(kept[:-60]))
         self.assertNotIn("Aurora", self.claude(json.dumps(windows())[:-60]))  # cut off by the CLI
 
     def rounds(self, title, workspace=1):
@@ -113,6 +117,45 @@ class SessionLeakTests(unittest.TestCase):
                      json.dumps({"result": cut})[:-14]):
             self.assertNotIn("Aurora", self.claude(text), text)
 
+    def test_a_cut_window_after_other_text(self):
+        for tail in ("", "\n", '\n...\n</persisted-output>'):
+            self.assertNotIn("Juniper", self.claude('Preview:\n{"window_id":2,"title":"Project Juniper","rect":[' + tail))
+            self.assertNotIn("Juniper", self.claude('Preview:\n{"window_id":2,"title":"Project Juni' + "per" * bool(tail) + tail))
+
+    def test_a_title_with_quotes_is_hidden_again_beside_it(self):
+        title = 'Quarterly "draft" review notes è'
+        for ascii_only in (True, False):
+            for order in (("title", "tree"), ("tree", "title")):
+                data = {"window_id": 2, **{k: title if k == "title" else f"frame: {title}" for k in order}}
+                sent = self.claude(json.dumps(data, ensure_ascii=ascii_only))
+                self.assertNotIn("Quarterly", sent)
+                self.assertEqual({k: self.e.restore(v) if isinstance(v, str) else v for k, v in json.loads(sent).items()}, data)
+
+    def test_everything_else_stays_to_the_last_digit(self):
+        text = '{ "window_id":2,\t"time":1731234567.123456789, "x":1.0,"x":1e400, "title" : "Notes","n":"\\u00e8 \\/ ok" }'
+        sent = self.claude(text)
+        self.assertRegex(sent, r"ID_[0-9a-f]{8}")
+        self.assertEqual(sent.replace(self.e.by_value["Notes"], "Notes"), text)
+
+    def test_a_title_made_of_data(self):
+        for title, earlier in (("0, 0, 1920, 1080", "[0, 0, 1920, 1080]"), ("true, false, null, true, false", "[true, false, null, true, false]")):
+            self.claude(json.dumps({"window_id": 2, "title": title}))
+            self.assertEqual(self.claude(earlier), earlier)
+
+    def test_replies_and_calls_with_a_title_and_an_address(self):
+        """An address that the model wrote makes the text be searched again: the title must stay hidden there too."""
+        tag = json.loads(self.claude(json.dumps({"window_id": 2, "title": "Project Juniper"})))["title"]
+        written = f"Open {tag} and contact help@example.test."
+        shown = self.e.restore(written)
+        self.e.remember_reply(shown, written)
+        call = restore_input(self.e, "Write", {"file_path": "a.txt", "content": written})
+        self.assertEqual((shown, call["content"]), ("Open Project Juniper and contact help@example.test.",) * 2)
+        body = {"messages": [{"role": "assistant", "content": [{"type": "text", "text": shown}, {"type": "tool_use", "id": "w", "name": "Write", "input": call}]}]}
+        sent = anonymize_request(body, self.e)["messages"][0]["content"]
+        for text in (sent[0]["text"], sent[1]["input"]["content"]):
+            self.assertRegex(text, rf"^Open {tag} and contact EMAIL_[0-9a-f]{{8}}\.$")
+            self.assertEqual(self.e.restore(text), shown)
+
     def test_the_name_of_the_user_does_not_change_other_fields(self):
         send = lambda: json.dumps(anonymize_request({"messages": [{"role": "user", "content": "the user is here"}], "safeguards": {"user_identity": "user"}}, self.e))
         first = send()
@@ -154,7 +197,7 @@ class SessionLeakTests(unittest.TestCase):
     def test_codes_in_links(self):
         code = "ADEXZEQ7INVENTED4T57TZQJBFGORXXA2LDOOJYFJLWMFWHKZNIGE2DSNRUGQ3T"
         for link in (f"https://github.com/notifications/unsubscribe-auth/{code}", f"https://shop.test/account/reset-password/{code.lower()}?lang=it",
-                     f"<https://x.test/verify/{code[:32]}>"):
+                     f"<https://x.test/verify/{code[:32]}>", "https://x.test/reset-password/adexzeq7inventedKLmWnXz37"):
             sent = self.e.anonymize_many([(f"Unsubscribe: {link}\nBye", False)])[0]
             self.assertNotIn(code[:12].lower(), sent.lower(), link)
             self.assertIn("SECRET_", sent)

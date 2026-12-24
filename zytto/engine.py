@@ -148,6 +148,11 @@ def _cut(s: Span, holes: list[tuple[int, int]]) -> list[Span]:
     return parts
 
 
+def long_title(value: str) -> bool:
+    """Four real words: no numbers or other pieces of data, which could stand in a result by chance."""
+    return sum(any(c.isalpha() for c in w) and w.strip(",;:").lower() not in ("true", "false", "null") for w in value.split()) > 3
+
+
 def expanded_choices(values: dict[str, str]) -> dict[str, str]:
     """Derive aliases at load time so old choices work and deleting a choice removes its aliases."""
     expanded = dict(values)
@@ -204,7 +209,7 @@ class Engine:
         with self.lock:
             only_there = value not in self.by_value or value in self.only_there
             tag = self._tag(label, value)
-            if len(value.split()) > 3:
+            if '"' not in value and long_title(value):
                 self._promote(value)
             elif only_there:
                 self.only_there.add(value)
@@ -459,9 +464,16 @@ class Engine:
 
     def remember_reply(self, shown: str, original: str) -> None:
         if privacy.has_structured(original):
-            return
+            if not self.holds_field(original):
+                return
+            original = privacy.mask_leaks(original, self)
         with self.lock:
             self.replies[shown] = original
+
+    def holds_field(self, original: str) -> bool:
+        """Does it hold a placeholder that a new search of the real text would not make again?"""
+        with self.lock:
+            return any(self.by_tag.get(tag) in self.only_there for tag in PLACEHOLDER.findall(original))
 
     def stats(self) -> dict[str, int]:
         with self.lock:

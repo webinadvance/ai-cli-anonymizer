@@ -114,7 +114,7 @@ def _assigned_secret(m: re.Match) -> bool:
 def _link_code(s: str) -> bool:
     """A code nobody can guess, not words joined by hyphens or a name such as AuthenticationController2024."""
     kinds = [c.isdigit() and "0" or c.isupper() and "A" or "a" for c in s]
-    return (sum(c.isdigit() for c in s.rstrip("0123456789")) >= 2 and any(c.isalpha() for c in s) and max(map(len, re.split(r"[_-]", s))) >= 16
+    return (sum(c.isdigit() for c in re.sub(r"(?:19|20)\d\d$", "", s)) >= 2 and any(c.isalpha() for c in s) and max(map(len, re.split(r"[_-]", s))) >= 16
             and sum(a != b for a, b in zip(kinds, kinds[1:])) >= len(s) / 8)
 
 
