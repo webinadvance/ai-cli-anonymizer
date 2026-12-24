@@ -138,6 +138,11 @@ def _normal(value: str) -> str:
     return normal if any(c.isalnum() for c in normal) else value
 
 
+def _tells(value: str) -> bool:
+    """Is it long enough to be looked for elsewhere? The a of token=a%2FID_… is hidden there, not in every text."""
+    return len(value.strip()) >= (3 if value.strip().isdigit() else 4)
+
+
 def _overlapping(rx: re.Pattern, text: str, known: list[Span]) -> list[Span]:
     r"""known, and what begins inside one of them: in C:\Users\Elena Bertolazzi both the path to Elena and the full name count."""
     out, reach = [], 0
@@ -250,7 +255,7 @@ class Engine:
 
     def _tag(self, label: str, value: str) -> str:
         self.only_there.discard(value)  # found as a value of its own
-        if label == "SECRET" and value and value not in self.secrets:
+        if label == "SECRET" and value and value not in self.secrets and (_tells(value) or value.casefold() in self.chosen):
             self.secrets |= {value, _normal(value)}  # the same secret, however its accents are written
             self._strong_rx = None
             self._verify_gen += 1
@@ -287,8 +292,8 @@ class Engine:
                 is_new = value.casefold() not in self.chosen
                 # Network commands may get user names back, but nothing the user picked.
                 label = label if label in LABELS and label != "USERNAME" else "ID"
-                self._tag(label, value)
                 self.chosen[value.casefold()] = label
+                self._tag(label, value)
                 if is_new:
                     added.append(value)
                 self._promote(value)
@@ -422,7 +427,7 @@ class Engine:
                     if self.strict and text in documents:
                         spans.extend(privacy.strict_spans(text, found_by_models))
                     # Noted before merging, where a wider finding could take over the label.
-                    secrets_ += [text[s.start:s.end] for s in spans if s.label == "SECRET"]
+                    secrets_ += [v for s in spans if s.label == "SECRET" and _tells(v := text[s.start:s.end])]
                     secrets_ += [v for s in by_rules if s.label == "SECRET" and (v := text[s.start:s.end]) in known]
                     fresh[text] = (models, merge(text, spans))
             first_docs = [t for t in want if t in documents and (t in fresh or t not in self.document_scans)]
@@ -446,6 +451,7 @@ class Engine:
                 for value in secrets_:
                     value = self.by_tag.get(value, value)
                     self._tag("SECRET", value)
+                    self.secrets.add(value)  # a password field may hold a very short one
                     self._promote(value)
                 for text, (_, spans) in fresh.items():
                     self.sent.pop(text, None)

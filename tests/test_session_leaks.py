@@ -128,18 +128,21 @@ class SessionLeakTests(unittest.TestCase):
                              ("Passport: YA1234567 ISSUED BY ITALY", "YA1234567"), ("passport YA1234567 2024 edition", "YA1234567")):
             self.assertIn(number, [text[s.start:s.end] for s in rules.detect(text)], text)
         for text in ("passport: 2026-01-15T10:30:00Z", "SSN CHECK 2024-05-01", "ssn-check-2024-01-10", "dni-v2-2024-05-01 build", "passport office 12345678 calls", "SSN 0x0001",
-                     "passport: 5-1-2026", "passport: 15-01-26", "passport: v20260115"):
+                     "passport: 5-1-2026", "passport: 15-01-26", "passport: v20260115",
+                     "carta d'identit\u00e0 del 15-01-2026", "passport on 2026-01-15", "PASSPORT ON 2026-01-15", "passport for 100000 users", "PASSPORT FOR 100000 USERS",
+                     "passport: sha256-1234567890", "passport: v2026-01-15", "patente dal 01 02 2020", "passport has 123456 pages", "Passport No 15-01-2026"):
             self.assertEqual(rules.detect(text), [], text)
 
     def test_a_placeholder_after_an_escape_stays_whole(self):
-        for escape in ("%2F", "%252F", "a%2F%2F"):
+        for escape in ("%2F", "%252F", "a%2F%2F", "v1%2F"):
             e = Engine([], b"k" * 32)
             self.addCleanup(e.pool.shutdown)
             e.hide_always({"Blue": "ID"})
             link = f"https://x.test/?token={escape}{e.by_value['Blue']}"
             out = e.anonymize_many([(link, False)])[0]
             self.assertIn(e.by_value["Blue"], out)
-            self.assertFalse([s for s in e.secrets if "ID" in s or s.startswith("%")])
+            self.assertEqual(e.secrets, set())
+            self.assertEqual(e.anonymize_many([("Run a test on a file", False)])[0], "Run a test on a file")
 
     def engine(self, chosen=None, secrets=()):
         e = Engine([], b"k" * 32)
@@ -159,7 +162,9 @@ class SessionLeakTests(unittest.TestCase):
         e.anonymize_many([("", False)], ["Cafe\u030142"])
         self.assertNotIn("42 ", e.anonymize_many([("say Caf\u00e942", False)])[0] + " ")
         e = self.engine(secrets=["secret_f", "inancial1"])
-        self.assertNotIn("nancial", privacy.mask_leaks(e.anonymize_many([("see secret_\ufb01nancial1 here", False)])[0], e))
+        for out in (e.anonymize_many([("see secret_\ufb01nancial1 here", False)])[0], privacy.mask_leaks("see secret_\ufb01nancial1 here", e)):
+            self.assertNotIn("nancial", out)
+            self.assertEqual(e.restore(out, secrets_too=True, also=set(e.by_tag)), "see secret_\ufb01nancial1 here")
 
     def test_a_password_of_symbols_hides_only_itself(self):
         e = self.engine(secrets=["\uff0a" * 6])
@@ -230,7 +235,7 @@ class SessionLeakTests(unittest.TestCase):
         for text in ("Passport No.\nYA1234567", "Carta d'identità n. CA12345AA", "SSN: 536-22-1234", "DNI 12345678Z", "Carta d'identita n. CA12345AA",
                      '{"passport": "YA1234567"}', '{\\"passport_number\\": \\"YA1234567\\"}', "passportNumber='YA1234567'", "passport_no: YA1234567", "passport: ya1234567"):
             self.assertEqual([s.label for s in rules.detect(text)], ["PASSPORT"], text)
-        for code in ("<<<<<<< HEAD\nfoo\n>>>>>>> BRANCH", "std::cout << VALUE << OTHER << std::endl;", "X = A<<B<<C<<D<<E<<F<<G<<H", "OUTSTREAM << DESCRIPTION << VALUE", "OUTPUTSTREAM<<HEADERDESCRIPTION", "FE17A5ED07FA8230190F11162B87597E76368ADB3B6589385BC594DB1AE6FA7E", "======= MERGE CONFLICT <<<<<<<",
+        for code in ("<<<<<<< HEAD\nfoo\n>>>>>>> BRANCH", "std::cout << VALUE << OTHER << std::endl;", "X = A<<B<<C<<D<<E<<F<<G<<H", "OUTSTREAM << DESCRIPTION << VALUE", "OUTPUTSTREAM<<HEADERDESCRIPTION", "ID: 6501234F567B901ABC234567", "260101 0 F 260131 0 EUR", "COL1 ccccc COL2 ccccc COL3 ccccc", "FE17A5ED07FA8230190F11162B87597E76368ADB3B6589385BC594DB1AE6FA7E", "======= MERGE CONFLICT <<<<<<<",
                      "IMPORTANT WARNING <<<<<\n0123456789ABCDEF0123456789ABCDEF",  "FLAGS<<SHIFT<<BITS<<WIDTH<<COUNT", "COUT << FIRST << SECOND << THIRD << FOURTH",
                      "passport: 2026-01-15", "passport valid until 15 01 2026", "cat <<EOF > FILE.TXT",
                      "npm install passport-google-oauth20", "\u00abBUONGIORNO A TUTTI\u00bb \u00abCIAO\u00bb"):

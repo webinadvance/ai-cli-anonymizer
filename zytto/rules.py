@@ -264,7 +264,7 @@ def _mrz_groups(line: str) -> list[tuple[int, int, str]]:
         fits = m and ("<" in word or re.fullmatch(r"[A-Z0-9c]+", word))
         if group and not (fits and line[group[-1][1]:m.start()].strip(" ") == ""):
             found = "".join(w for _, _, w in group)
-            if "cc" in found:  # "<" read as c
+            if re.search("[A-Z]cc[A-Z]|^[PIACV]c[A-Z]{3}", found):  # "<" read as c
                 found = found.replace("c", "<")
             if len(found) >= 20 and sum(c.islower() and c not in "ceks" for c in found) <= len(found) / 5:
                 out.append((group[0][0], group[-1][1], found))
@@ -283,8 +283,10 @@ def _mrz(text: str) -> list[tuple[int, int]]:
         line = text[start:end]
         if not _MRZ_HINT.search(line):
             continue
+        # Not a checksum or an ID in hexadecimal, and not a table: with spaces it must be as long as a real line or have filling.
         spans = [m.span() for m in _MRZ_DATES.finditer(re.sub(rf"[{_FILL}]", "<", line))
-                 if "<" in m[0] or len(m[0]) <= 48 and not re.fullmatch("[0-9A-F]{32,}", m[0])]  # not a checksum
+                 if "<" in m[0] or len(m[0]) <= 48 and not re.fullmatch("[0-9A-F]{16,}", m[0])
+                 and (" " not in m[0] or "KKK" in m[0] or len(m[0].replace(" ", "")) >= 28)]
         for a, b, found in _mrz_groups(line):
             fill = "<" in found and sum(map(len, re.findall("<|[Kc]{5,}", found)))
             core, raw = found.rstrip("<"), line[a:b].rstrip(_FILL + " ")
@@ -310,10 +312,13 @@ _DOCUMENT = re.compile(
     r"permesso di soggiorno|residence[ _-]?permit|ssn|social[ _-]?security|dni|nie|national[ _-]?insurance|ni[ _-]number|bsn|pesel|steuer-?id|tessera[ _-]?sanitaria|personalausweis|reisepass|passeport)(?=number|no\b|[^a-z]))"
     r"(?i:[ \t]{0,3}(?:/[ \t]{0,3}[a-z]+)?[ \t_-]{0,3}(?:number|numero|num\.?|nummer|no\.?|nr\.?|n\.?[\u00b0\u00ba]?|#))?"
     r"(?:[ \t]{0,3}(?:is|\u00e8)?[ \t]{0,3}[:=]?\s{0,3}|\\?[\"']?\s{0,3}[:=]\s{0,3}\\?[\"'])"  # the second form: "passport_number": "YA1234567"
-    r"(?!YEAR[ -]MONTH[ -]DAY(?!\d)|(?:DAY[ -]MONTH|MONTH[ -]DAY)[ -](?:YEAR(?!\d)|\d\d(?![\d-]| \d))|[a-z]{4}|[A-Z]{4,}[ -]|[vV]\d{1,2}-|v20\d{6}\b|0[xX])"
-    .replace("YEAR", r"(?:19|20)\d\d").replace("MONTH", r"(?:0?[1-9]|1[0-2])").replace("DAY", r"(?:0?[1-9]|[12]\d|3[01])") +  # not a date, a word, a version or code
+    # Not a date, a word before one, a version, a checksum or code. In lowercase no word and number, only the two forms with spaces.
+    r"(?!(?:[A-Za-z]{1,3}[ -])?(?:YEAR[ -]MONTH[ -]DAY(?!\d)|(?:DAY[ -]MONTH|MONTH[ -]DAY)[ -](?:YEAR(?!\d)|\d\d(?![\d-]| \d)))|[a-z]{4}|[A-Z]{4,}[ -]|"
+    r"(?![a-z]{2} (?:\d\d ){3}[a-z]\b|[a-z]{2} \d{5} [a-z]{2}\b)[A-Z]?[a-z]{1,3}[ -]|(?:FOR|HAS|PER|CON|NON|DEL|DAL|THE|ALL|AND|WAS|ON|IN|BY|IS|TO|AT|OF|NO|DI|DA|IL|LA|UN) |"
+    r"[vV]\d{1,4}-|v20\d{6}\b|(?i:sha|md)\d+-|0[xX])"
+    .replace("YEAR", r"(?:19|20)\d\d").replace("MONTH", r"(?:0?[1-9]|1[0-2])").replace("DAY", r"(?:0?[1-9]|[12]\d|3[01])") +
     # A space only between short groups, such as 536 22 1234, QQ 12 34 56 C and CA 12345 AA: not into the words that follow.
-    r"([A-Za-z0-9](?:(?:-|(?<![A-Za-z0-9]{7}) (?=\d)|(?<=\d\d \d\d) (?=[A-Za-z](?![A-Za-z0-9]))|(?<=[A-Z]{2} \d{5}) (?=[A-Z]{2}(?![A-Za-z0-9])))?[A-Za-z0-9]){5,19})(?![\w-])")
+    r"([A-Za-z0-9](?:(?:-|(?<![A-Za-z0-9]{7}) (?=\d)|(?<=\d\d \d\d) (?=[A-Za-z](?![A-Za-z0-9]))|(?<=[A-Za-z]{2} \d{5}) (?=[A-Za-z]{2}(?![A-Za-z0-9])))?[A-Za-z0-9]){5,19})(?![\w-])")
 
 STRUCTURED = {"EMAIL", "PHONE", "IBAN", "CF", "CARD", "PIVA"}
 

@@ -98,11 +98,11 @@ def _reading(text: str, plus: bool) -> str:
     return _ESCAPES.sub(lambda m: bytes.fromhex(m[0].replace("%", "")).decode("utf-8", "replace"), text) if _ESCAPES.search(text) else text
 
 
-@lru_cache(4096)  # asked again for every cached text when a new value is found
+@lru_cache(8192)  # more than all texts the engine keeps; asked again for every cached text when a new value is found
 def readings(text: str) -> tuple[str, ...]:
     """The text and the same readings, without the places, which is much faster. Also with every accent and its letter as one character."""
     out = _levels(text, _reading) if "+" in text or "%" in text else [text]
-    return tuple(dict.fromkeys(out + [n for v in out if (n := unicodedata.normalize("NFKC", v)) != v]))
+    return tuple(dict.fromkeys(out + [n for v in out if not v.isascii() and (n := unicodedata.normalize("NFKC", v)) != v]))
 
 
 def standalone_tags(text: str, known) -> list[tuple[int, int]]:
