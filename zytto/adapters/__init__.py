@@ -22,12 +22,15 @@ from pathlib import Path
 from typing import Protocol, final
 
 from ..engine import Engine
-from ..privacy import verify
+from ..privacy import refuse_private, verify
 from ..shared import Blocked
 
 
-# What a client makes up by itself: numbers and letters a to f in groups, after at most one word, such as agent/1766/3f0c…/2.
-_RANDOM = re.compile(r"(?:[a-z_]{1,20}[/-])?-?[0-9a-fA-F]{1,64}(?:[/-]-?[0-9a-fA-F]{1,64}){0,12}")
+# What a client makes up by itself: whole numbers and UUIDs, after at most one word, such as agent/1766/2.
+_NUMBER = r"(?:-?\d{1,20}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"
+_RANDOM = re.compile(rf"(?:[a-z_]{{1,20}}/)?{_NUMBER}(?:/{_NUMBER})*(?:-\d{{1,6}})?")
+# The name of a cloud project often ends in a number.
+_PROJECT = re.compile(r"(?:projects/)?[a-z][a-z0-9]*(?:-[a-z0-9]+)*-\d{1,20}")
 
 
 @dataclass(frozen=True)
@@ -85,7 +88,7 @@ class Adapter(ABC):
 
     def identifiers(self, body: dict) -> list[tuple[dict, str]]:
         """(container, key) of random numbers made by the client itself, which could look like a card number. They are not checked,
-        unless they hold anything but digits, letters a to f and a word before them."""
+        unless they are anything but whole numbers and UUIDs with one word before them, or hold a value that is known as private."""
         return []
 
     @final
@@ -98,6 +101,8 @@ class Adapter(ABC):
         counts = self.mask(body, engine, images and self.images)
         verify(body, engine)
         for box, key, value in kept:
+            refuse_private(key, engine)
+            refuse_private(value, engine, numbers=False)
             box[key] = value
         return counts or {}
 
@@ -107,7 +112,17 @@ class Adapter(ABC):
         if not isinstance(body, dict):
             raise Blocked("expected a JSON object")
         route.check(body)
-        verify({k: v for k, v in body.items() if not (isinstance(v, str) and _RANDOM.fullmatch(v))}, engine)
+        todo = [body]
+        while todo:
+            item = todo.pop()
+            if isinstance(item, dict):
+                todo += [*item.keys(), *item.values()]
+            elif isinstance(item, list):
+                todo += item
+            elif isinstance(item, str):
+                refuse_private(item, engine, numbers=not (_RANDOM.fullmatch(item) or _PROJECT.fullmatch(item)))
+            elif type(item) is int:
+                refuse_private(str(item), engine, numbers=False)
 
     # -- replies
     def replies_in_json(self, body: dict) -> bool:

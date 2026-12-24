@@ -121,10 +121,18 @@ class AgyProxyTests(unittest.IsolatedAsyncioTestCase):
                 "sessionId": number, "labels": {"trajectory_id": number}, "contents": [{"role": "user", "parts": [{"text": "hi"}]}]}}
             self.assertEqual((await self.post(body))[0], 200, number)
 
+    async def test_account_calls_with_numbers_go_through(self):
+        for body in ({"metadata": {"ideType": "ANTIGRAVITY", "platform": "LINUX_AMD64", "duetProject": "projects/01234567897"}},
+                     {"cloudaicompanionProject": "my-gcp-project-01234567897"}, {"metadata": {"sessionId": "-4111111111111111"}}):
+            self.assertNotEqual((await self.post(body, "loadCodeAssist"))[0], 400, body)
+
     async def test_refusals(self):
         self.assertEqual((await self.post(action="somethingNew"))[0], 404)
         self.assertEqual((await self.post(base=self.url[:-3] + "xxx"))[0], 404)
-        self.assertEqual((await self.post({"prompt": "Elena"}, "loadCodeAssist"))[0], 400)
+        for body in ({"prompt": "Elena"}, {"metadata": {"text": "hi"}}, {"elena.bz@postaprova.test": "1"}, {"Elena Bertolazzi": "0"},
+                     {"token": "ghp_1234567890abcdefghij1234567890abcdef"}, {"thinking": {"mail": "elena.bz@postaprova.test"}},
+                     {"thoughtSignature": "Elena Bertolazzi"}, {"project": "4532-0151-1283-0366"}, {"project": "elena-bertolazzi/1", "x": ["Elena%20Bertolazzi"]}):
+            self.assertEqual((await self.post(body, "loadCodeAssist"))[0], 400, body)
         self.assertEqual((await self.post({"request": {"contents": [{"parts": [{"fileData": {"fileUri": "gs://x"}}]}]}}))[0], 400)
         self.assertEqual(self.seen, [])
 

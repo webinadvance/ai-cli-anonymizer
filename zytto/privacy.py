@@ -148,6 +148,18 @@ def _found(whole, engine):
     return out
 
 
+def refuse_private(text, engine, numbers=True):
+    """For what is sent without masking: raises ResidualData if it holds anything the rules find or that is known as private.
+    numbers=False: a number that only looks like a card, a phone or a tax number may stay."""
+    whole = normalize(text)
+    found = {s.label for s in rules.detect(whole)} - (set() if numbers else {"CARD", "PHONE", "PIVA"})
+    with engine.lock:
+        chosen, secrets = set(engine.chosen), {s for s in engine.secrets if len(s) >= 8}
+    known = [rx for rx in _verify_regexes(engine, secrets, chosen) if rx]
+    if found or any(rx.search(v) or rx.search(v.casefold()) for v in map(normalize, readings(whole)) for rx in known) or any(w in chosen for w in _file_words(whole)):
+        raise ResidualData("private value in a call that is not masked")
+
+
 def mask_leaks(text, engine):
     """Masks by the rules of verify() itself what the first pass left, for example next to a placeholder,
     in ligatures or in decomposed accents. Only the parts that hold something are normalized."""

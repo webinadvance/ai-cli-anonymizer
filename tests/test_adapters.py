@@ -148,7 +148,13 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call(body={"ask": f"write to {NAME}"}))[0], 400)
         self.assertEqual((await self.call(body={"ask": {"mail": "elena.bz@postaprova.test"}}))[0], 400)
         self.assertEqual(self.seen, [])
-        self.assertEqual((await self.call(body={"ask": "agent/4111111111111111/3f0c-2"}))[0], 200)
+        self.engine.hide_always({"48213": "ID", "4242424242": "ID"})
+        for ask in ("4532-0151-1283-0366", "333-123-4567", "agent/48213", "4242424242"):
+            self.assertEqual((await self.call(body={"ask": ask}))[0], 400, ask)
+        self.assertEqual((await self.call(body={NAME: "1"}))[0], 400)
+        self.assertEqual(self.seen, [])
+        for ask in ("agent/4111111111111111/2", "-4111111111111111", "3f0c2a11-0000-4000-8000-411111111111"):
+            self.assertEqual((await self.call(body={"ask": ask}))[0], 200, ask)
 
     async def test_the_last_letters_come_before_the_end_of_the_stream(self):
         await self.start()

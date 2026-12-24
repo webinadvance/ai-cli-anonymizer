@@ -308,7 +308,8 @@ class _Stream:
         self.wrapped = True  # the Gemini API itself writes its events without {"response": …}
 
     def feed(self, item):
-        self.wrapped = "candidates" not in item
+        if "candidates" in item or "response" in item:  # an event with counts only says nothing about it
+            self.wrapped = "response" in item
         return [restore(item, self.engine, self.tails, self.replies, self.as_json)]
 
     def rest(self):
