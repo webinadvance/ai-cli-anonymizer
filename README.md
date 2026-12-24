@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/icon.png" width="128" alt="Zytto: a letter Z with a mask over its eyes and a zipper for a mouth">
+
 # Zytto
 
 **Masks your private data before Claude Code and Antigravity CLI send it to the AI.**<br>
