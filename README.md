@@ -12,6 +12,16 @@ Beta: it finds most private data, [not all of it](https://github.com/webinadvanc
 
 </div>
 
+## Contents
+
+- [Install](https://github.com/webinadvance/zytto#install)
+- [Use](https://github.com/webinadvance/zytto#use)
+- [How it works](https://github.com/webinadvance/zytto#how-it-works)
+- [Images and PDFs stay on your computer](https://github.com/webinadvance/zytto#images-and-pdfs-stay-on-your-computer)
+- [Options](https://github.com/webinadvance/zytto#options)
+- [How much it catches](https://github.com/webinadvance/zytto#how-much-it-catches)
+- [Limits](https://github.com/webinadvance/zytto#limits)
+
 ## Install
 
 You need [Claude Code](https://code.claude.com/docs) or [Antigravity CLI](https://antigravity.google/docs/cli/overview), signed in, and about 3 GB of disk and memory. It runs on Linux (x86_64, aarch64), macOS 14 or newer on Apple silicon, and Windows (x64, ARM64).
