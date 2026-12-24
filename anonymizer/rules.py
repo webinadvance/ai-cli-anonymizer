@@ -150,7 +150,9 @@ RULES = [
     ("SECRET", re.compile(r"(?i)\bcookie[\"']?\s*:[^\n]{0,500}?(?:sess\w{0,10}|sid|csrf\w{0,12}|token)=([\w%.-]{12,})"), 1, None),
     ("SECRET", re.compile(r"(?i)\b(?:session_?(?:id)?|sess|sid|csrf\w{0,12}|phpsessid|jsessionid|connect\.sid)=(?=[\w%.-]*\d)([\w%.-]{12,})"), 1, None),
     ("SECRET", re.compile(r"(?i)\b(?:password|parola d'ordine|passphrase|pin)\s+(?:è|e'|is)\s+[\"']?([^\n,;\"']{4,40}?)(?=[.,;\"']?(?:\s|$))(?<=\d)"), 1, None),
-    ("SECRET", re.compile(r"(?i)\bpin\b\W{0,3}(\d{4,8})\b"), 1, None),
+    ("SECRET", re.compile(r"(?i)\bpin\b\W{0,6}(\d{4,8})\b"), 1, None),
+    ("SECRET", re.compile(r"(?i)\b(?:pin|puk)\b[^.\n\d]{0,60}?\b(?:is|are|was|be|as|è|sarà|era)\b\W{0,6}(\d{4,8})\b(?![.,]?\d)"), 1, None),
+    ("SECRET", re.compile(r"(?:(?<![A-Za-z])(?i:pin)|(?<=[a-z])Pin)(?i:_?code)?\\?[\"']?\s*[:=]\s*\\?[\"']?(\d{4,8})\b"), 1, None),
     ("SECRET", re.compile(r"(?i)\b(?:allarme|antifurto|cancello|portone)\s+(?:si\s+)?(?:toglie|disattiva|apre|sblocca)\s+con\s+(\d{4,8})\b"), 1, None),
     ("SECRET", re.compile(r"(?i)\b(?:codice (?:di accesso|d['’]accesso|del cancello|del portone|dell['’]allarme)|access code|alarm code|door code)"
                           r"(?:\s+(?:è|is|e'))?\s*[:=]?\s*(\d{4,8})\b"), 1, None),
@@ -165,6 +167,10 @@ RULES = [
     ("ACCOUNT", re.compile(r"\b(?:bc1[a-z0-9]{25,62}|0x[a-fA-F0-9]{40}|[13][1-9A-HJ-NP-Za-km-z]{25,34})\b"), 0, _wallet),
     ("ID", re.compile(r"(?<![\w ])(?:[A-ZÀ-Þ] ){4,}[A-ZÀ-Þ](?![\w]| [A-ZÀ-Þ]\b)"), 0, _spelled_out),
     ("PHONE", re.compile(r"(?i)\b(?:(?:zero|uno|due|tre|quattro|cinque|sei|sette|otto|nove|one|two|three|four|five|six|seven|eight|nine)\b[\s,.-]*){6,}(?<=\w)"), 0, None),
+    # Sheet, parcel and unit of a property. Hidden as one phrase: each number alone would be hidden all over the session.
+    ("CADASTRE", re.compile(r"(?i)\b(?:(?:foglio|fg\.?)\s*(?:n\.?\s*)?\d{1,4}[\s,;/-]{1,3}(?:e\s+)?(?:particell[ae]|part\.?|p\.lla|p\.?lle|mappal[ei]|mapp\.?)\s*(?:n\.?\s*)?\d{1,5}(?:/\d{1,4})?"
+                            r"(?:[\s,;/-]{1,3}(?:e\s+)?(?:subaltern[oi]|sub\.?)\s*(?:n\.?\s*)?\d{1,4})?"
+                            r"|(?:particell[ae]|p\.lla|mappal[ei]|mapp\.)\s*(?:n\.?\s*)?\d{1,5}(?:/\d{1,4})?[\s,;/-]{1,3}(?:subaltern[oi]|sub\.?)\s*(?:n\.?\s*)?\d{1,4})\b"), 0, None),
     ("EMAIL", re.compile(r"(?i)\b\w+(?:\s+(?:punto|dot|trattino|underscore)\s+\w+){0,4}\s+(?:chiocciola|\(?at\)?)\s+[\w-]+(?:\s+(?:punto|dot)\s+\w+){1,3}"), 0, None),
     ("EMAIL", re.compile(r"(?<![\w.+-])[\w.+-]+(?:[@\uff20]|%40|(?i:&#64;|&#x40;|&commat;|[ \t]?\[at\][ \t]?|\(at\)))(?:[\w-]+\.)+[A-Za-z][\w-]+"), 0, None),
     ("IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?:[ \u00a0\u202f]?[A-Z0-9]){11,30}\b"), 0, None),  # check applied in _iban

@@ -265,6 +265,26 @@ class SystemTests(unittest.TestCase):
         anonymize_request(body, Engine([], b"k" * 32))
         self.assertEqual(body["messages"][0]["content"], "look (at) file.name and 100%40.5 @decorator a[at]b")
 
+    def test_paths_with_spaces_are_hidden_whole(self):
+        from anonymizer.privacy import path_stems
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d).resolve() / "Marco De Quaglierini"
+            project = home / "clienti legno" / "pratica7"
+            project.mkdir(parents=True)
+            memory = home / ".claude" / "projects" / "-Users-quaglierini-clienti-legno-pratica7" / "memory"  # does not exist
+            for path in (home, project, memory):
+                for text in (f"at `{path}`. This directory", f"cwd: {path}\n - next", f"open {path} and wait", f'{{"cwd": {json.dumps(str(path))}}}', f"see {path}."):
+                    with self.subTest(text):
+                        engine = Engine([], b"k" * 32)
+                        body = {"messages": [{"role": "user", "content": "hi"}], "tools": [{"name": "Bash", "description": text, "input_schema": {"type": "object"}}]}
+                        anonymize_request(body, engine)
+                        sent = body["tools"][0]["description"]
+                        for word in ("Quaglierini", "quaglierini", "legno", "pratica7"):
+                            self.assertNotIn(word, sent)
+                        self.assertEqual(engine.restore(sent), text)
+            for text in (f"cp {d}/one two/three", f"{d}/new and add notes"):
+                self.assertTrue(all(" " not in x for x in path_stems(text)), text)
+
     def test_lock_between_processes(self):
         with tempfile.TemporaryDirectory() as d:
             counter = Path(d, "n")

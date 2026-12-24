@@ -108,14 +108,13 @@ def report(res: dict) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--extended", action="store_true", help="include generated regression cases")
-    ap.add_argument("--threshold", type=float, default=0.5, help="GLiNER confidence (default 0.5)")
     args = ap.parse_args()
 
     from anonymizer.detectors import Gliner, Rizzo
     RESULTS.mkdir(exist_ok=True)
     docs = corpus.extended() if args.extended else corpus.load()
     print("Loading Rizzo and GLiNER...", flush=True)
-    rizzo, gliner = Rizzo(), Gliner(threshold=args.threshold)
+    rizzo, gliner = Rizzo(), Gliner()
     rizzo.detect(docs[0].text), gliner.detect(docs[0].text)  # warm-up, not measured
 
     res = evaluate(docs, rizzo, gliner)

@@ -1,4 +1,6 @@
-"""Antigravity Cloud Code transport. Account traffic and model traffic are separate."""
+"""Connects the anonymizer to Antigravity CLI: which parts of its requests hold text, and how replies stream back.
+
+A Google account talks to Cloud Code, where account traffic and model traffic are separate. A Gemini API key talks to the Gemini API."""
 import asyncio
 import json
 import os
@@ -12,29 +14,36 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
+from . import WINDOWS
 from .approve import SERVER
-from .claude_api import GMAIL_READ, prepare_gmail, gmail_contacts, _texts, TYPING, note_numbers, schema_secrets, Blocked, _Collector, _canon, _in_json, restore_input, split_safe
 from .files import to_text
 from .policy import LOCAL_TOOLS, PLACEHOLDER
 from .proxy import Proxy, HOP, refuse
 from .rules import SHORT_CODE_KEY
 from .scan import Refused
+from .shared import (GMAIL_READ, SHELL_NOTE, TYPING, Blocked, Collector, _canon, _in_json, _texts, gmail_contacts, note_numbers, prepare_gmail,
+                     restore_input, schema_secrets, split_safe)
 
 UPSTREAM = "https://daily-cloudcode-pa.googleapis.com"
+GEMINI = "https://generativelanguage.googleapis.com"
+GEMINI_PATH = re.compile(r"v1(?:beta|alpha)?/models/[\w.-]{1,80}:(generateContent|streamGenerateContent|countTokens)")
+GEMINI_LIST = re.compile(r"v1(?:beta|alpha)?/models(?:/[\w.-]{1,80})?")
 ACCOUNT = {"loadCodeAssist", "fetchAvailableModels", "listExperiments", "retrieveUserQuota",
-           "retrieveUserQuotaSummary", "fetchUserInfo"}
+           "retrieveUserQuotaSummary", "fetchUserInfo", "fetchAdminControls"}
+# The session does not start without these, and they carry nothing but random identifiers.
+IDENTIFIERS = {"writeTrajectoryAcls": {"trajectoryId"}}
 MODEL = {"generateContent", "streamGenerateContent", "countTokens"}
 TOOLS = {"read_file": "Read", "view_file": "Read", "list_dir": "Glob", "find_by_name": "Glob",
          "write_file": "Write", "write_to_file": "Write",
          "edit_file": "Edit", "replace_file_content": "Edit",
          "multi_replace_file_content": "MultiEdit", "grep_search": "Grep",
-         "run_command": "Bash", "ask_question": "AskUserQuestion", "update_steps": "TodoWrite"}
+         "run_command": "PowerShell" if WINDOWS else "Bash", "ask_question": "AskUserQuestion", "update_steps": "TodoWrite"}
 AGY_NOTE = ("Some names, contacts, IDs and secrets in this conversation are replaced by placeholders such as "
             "PERSON_1a2b3c4d or SECRET_5e6f7a8b. Treat each one as the real value and copy it exactly; never invent, "
             "shorten or explain them. File tools receive the real values. Shell commands never receive secrets. "
             "In shell searches treat a placeholder as fixed text (grep -F, rg -F), never as part of a regular expression. "
             "Never run another cloud AI tool (codex, agy, gemini, claude...) "
-            "in this session: it would read the real files.")
+            "in this session: it would read the real files." + SHELL_NOTE)
 PATH_NOTE = (
     "ID placeholders in paths resolve locally. ID_1234abcd.pdf represents a local PDF. "
     "To read one, call read_file directly with Path set to the exact masked path "
@@ -55,9 +64,11 @@ def command(binary, args, url):
     own = [a for before, a in zip(["", *args], args) if before not in prompts]  # a prompt may say "server=localhost"
     if any((a.partition("=")[0] if a.startswith("-") else a) in forbidden for a in own):
         raise SystemExit("[anon] use a local agy session without server or settings overrides")
+    if own and own[0] in ("login", "logout", "update", "mic-serve"):
+        raise SystemExit(f"[anon] run agy {own[0]} without anon. It sends nothing of yours to a model")
     # Keep the shared daemon out of this session. A conventional HTTP client trying
     # to use the default cloud endpoint directly must fail instead.
-    env = {"CLOUD_CODE_URL": url}
+    env = {"CLOUD_CODE_URL": url, "GOOGLE_GEMINI_BASE_URL": url}
     for key, value in {"HTTPS_PROXY": "http://127.0.0.1:1", "HTTP_PROXY": "http://127.0.0.1:1",
                        "NO_PROXY": "localhost,127.0.0.1,::1,oauth2.googleapis.com,accounts.google.com"}.items():
         env[key] = env[key.lower()] = value
@@ -80,11 +91,37 @@ def _gmail_results(contents):
                     yield result.get("response", {})
 
 
+# Made by the CLI for each session. By chance one in ten session numbers is also a valid card number, so they
+# are kept out of the search, but only in exactly this form.
+_NUMBER = r"-?\d{1,20}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_OWN = {"sessionId": re.compile(_NUMBER), "session_id": re.compile(_NUMBER), "requestId": re.compile(rf"[a-z_]{{1,20}}(?:/(?:{_NUMBER}))+")}
+_LABEL = {"cascade_id", "root_cascade_id", "trajectory_id", "request_id"}
+
+
+def _set_aside(body, request):
+    """Takes the CLI's own identifiers out of the request. Returns what puts them back."""
+    kept = [(box, key, box.pop(key)) for box in ([body] if body is request else [body, request]) for key, form in _OWN.items()
+            if isinstance(box.get(key), str) and form.fullmatch(box[key])]
+    labels = request.get("labels")
+    if isinstance(labels, dict):
+        kept += [(labels, key, labels.pop(key)) for key in _LABEL & labels.keys()
+                 if isinstance(labels[key], str) and re.fullmatch(rf"(?:{_NUMBER})(?:-\d{{1,6}})?", labels[key])]
+    return kept
+
+
 def scan(body, engine):
     request = body.get("request", body)
-    if not isinstance(request.get("contents"), list):
+    if not isinstance(request, dict) or not isinstance(request.get("contents"), list):
         raise Blocked("missing Gemini contents")
-    collector = _Collector(engine, False)
+    own = _set_aside(body, request)
+    counts = _scan(body, request, engine)
+    for box, key, value in own:
+        box[key] = value
+    return counts
+
+
+def _scan(body, request, engine):
+    collector = Collector(engine, False)
     responses = []
     counts = {"pdf": 0, "images": 0, "unreadable": 0}
 
@@ -298,20 +335,28 @@ def finish_chunks(engine, tails, replies, as_json):
 
 
 class AgyProxy(Proxy):
+    gemini = GEMINI
+
     async def handle(self, request):
         if not secrets.compare_digest(request.match_info["secret"].encode(), self.secret.encode()):
             self.log(blocked="route mismatch")
             return web.Response(status=404)
         path = request.match_info["path"]
-        action = path.removeprefix("v1internal:")
-        if (request.method != "POST" and not (request.method == "GET" and action in ACCOUNT)) or path != "v1internal:" + action or action not in MODEL | ACCOUNT:
+        action, upstream = path.removeprefix("v1internal:"), self.upstream
+        if direct := GEMINI_PATH.fullmatch(path):
+            action, upstream = direct[1], self.gemini
+        elif request.method == "GET" and GEMINI_LIST.fullmatch(path):
+            action, upstream = "listModels", self.gemini
+        elif path != "v1internal:" + action:
+            action = "unknown"
+        if not (request.method == "POST" and action in MODEL | ACCOUNT | IDENTIFIERS.keys() or request.method == "GET" and action in ACCOUNT | {"listModels"}):
             self.log(blocked="unsupported endpoint", action=action if re.fullmatch("[a-zA-Z]{1,60}", action) else "unknown")
             return refuse("unsupported Antigravity endpoint", 404)
         target = None
         route = f"{request.method} /{path}"
         try:
             raw = await request.read()
-            body = {} if not raw and action in ACCOUNT else json.loads(raw)
+            body = {} if not raw and action not in MODEL else json.loads(raw)
             if not isinstance(body, dict):
                 raise Blocked("expected JSON object")
             if action in MODEL:
@@ -324,11 +369,14 @@ class AgyProxy(Proxy):
                 self.log(action=action, checked=self.count, hidden=self.engine.stats(), **counts)
                 payload = json.dumps(body).encode()
                 target = self.save_request(payload, route)
+            elif action in IDENTIFIERS:
+                if not body.keys() <= IDENTIFIERS[action] or not all(isinstance(v, str) and re.fullmatch(r"[0-9a-fA-F-]{8,64}", v) for v in body.values()):
+                    raise Blocked("unexpected identifier payload")
             elif any(k in {"request", "contents", "messages", "parts", "tools", "inlineData",
                            "inline_data", "prompt", "text", "fileData"} for k in body):
                 raise Blocked("unexpected account payload")
         except (Blocked, Refused, ResidualData) as e:
-            self.log(action=action, blocked=type(e).__name__, reason=str(e))
+            self.log(action=action, blocked=type(e).__name__, reason=str(e), where=getattr(e, "where", ""))
             return refuse(str(e))
         except Exception as e:
             self.log(action=action, blocked=type(e).__name__)
@@ -341,16 +389,16 @@ class AgyProxy(Proxy):
         as_json = action in MODEL and _replies_in_json(body)
         started = False
         try:
-            if action in ACCOUNT:
+            if action not in MODEL:
                 payload = raw or None
-            async with self.http.request(request.method, self.upstream + "/" + path, data=payload, params=params,
+            async with self.http.request(request.method, upstream + "/" + path, data=payload, params=params,
                                       headers=headers, allow_redirects=False) as up:
                 self.record_status(target, route, f"HTTP {up.status}")
                 self.log(action=action, status=up.status, format=up.content_type)
                 if 300 <= up.status < 400:
                     return web.Response(status=502)
                 headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP}
-                if up.status != 200 or action in ACCOUNT:
+                if up.status != 200 or action not in MODEL:
                     raw_reply = await up.read()
                     if action == "loadCodeAssist" and up.status == 200:
                         info = json.loads(raw_reply)

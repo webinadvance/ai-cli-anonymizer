@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from .rules import DUMMY, PUBLIC_EMAILS, _TYPES, _public_ip, _secret_value
-from .spans import Span
+from .spans import Span, grow_to_word
 
 CANON = {"FULLNAME": "PERSON", "TELEPHONENUM": "PHONE", "CREDITCARDNUMBER": "CARD", "DOCID": "ID", "ID_DOC": "ID",
          "STREET": "ADDRESS", "BUILDINGNUM": "ADDRESS", "TARGA": "PLATE", "NATIONAL_ID": "ID", "TAX_ID": "ID",
@@ -19,7 +19,7 @@ COMMON = set("""admin administrator root user username users test guest ubuntu d
 claude claude-code anthropic openai codex agy antigravity github gitlab google microsoft amazon apple linux docker python node npm
 opus sonnet haiku localhost example none null true false password secret token assistant human system
 agent subagent client customer developer engineer owner reviewer author cliente utente sviluppatore""".split())
-COMMON |= {"claude code", "visual studio code", "github actions", "john doe", "jane doe"}
+COMMON |= {"claude code", "visual studio code", "github actions", "john doe", "jane doe", "google deepmind", "deepmind", "gemini", "nano banana", "antigravity cli"}
 
 
 def standalone_tags(text: str, known) -> list[tuple[int, int]]:
@@ -85,6 +85,10 @@ _BIRTH = re.compile(r"(?i)\bnat[oaie]\b|nascita|\bborn\b|birth|\bdob\b")
 _NAMED = re.compile(r"(?i)(?:password|passwd|pwd|parola d'ordine|passphrase|api[_-]?key)\b[\"']?\s*(?::|=|è|e'?|is)\s*[\"']?$")
 
 
+# Temporary folders have random names that look like passwords, and a shell never gets those: `ls $TMPDIR` would fail.
+_TEMP = re.compile(r"/var/folders/\w{2}/\w{20,40}(?=[/\s\"']|$)|(?i:[\\/]te?mp|/T)[\\/]+tmp[\w.]{5,12}(?![\w.-])")
+
+
 def filter_spans(text: str, rule_spans: list[Span], model_spans: list[Span], known=()) -> list[Span]:
     tags = standalone_tags(text, known)
     if tags:
@@ -93,15 +97,21 @@ def filter_spans(text: str, rule_spans: list[Span], model_spans: list[Span], kno
     plain = spaced(as_read(text))
     streets = [s for s in model_spans if s.label in ("STREET", "ADDRESS")]
     secrets = [s for s in rule_spans if s.label == "SECRET"]
+    temp = [m.span() for m in _TEMP.finditer(text)]
 
     def ok(s: Span) -> bool:
         value = text[s.start:s.end].strip()
         if s.source == "rules" and s.label == "SECRET":
             return True
-        if value.lower() in COMMON or value.lower() in PUBLIC_EMAILS:
+        start, end = grow_to_word(text, s.start, s.end)  # "gravity" would later grow to Antigravity
+        if value.lower() in COMMON or text[start:end].lower() in COMMON or value.lower() in PUBLIC_EMAILS:
             return False
         if s.source == "rules":
             return True
+        if s.source == "doubt":  # only the user can tell
+            return False
+        if s.label == "SECRET" and any(a <= s.start and s.end <= b for a, b in temp):
+            return False
         if len(value) < 3 or s.label in IGNORED:
             return s.label == "BUILDINGNUM" and _near(s, streets)
         if "mcp__" in value:  # tool names

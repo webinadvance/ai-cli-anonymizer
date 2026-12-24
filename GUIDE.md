@@ -2,7 +2,7 @@
 
 Local pseudonymization for Claude Code and agy on Linux, macOS and Windows. A local proxy replaces sensitive text with stable placeholders before forwarding supported model requests. It restores values in replies and selected local tool arguments.
 
-**Beta.** The CLI still uses a remote model. Detection can miss data or mask too much. Only requests routed through the proxy are checked. Start with synthetic data, especially after updating a client. agy support is experimental.
+**Beta.** The CLI still uses a remote model. Detection can miss data or mask too much. Only requests routed through the proxy are checked. Start with synthetic data, especially after updating a client.
 
 ## Install
 
@@ -62,7 +62,8 @@ anon forget
 The interface, login, commands and most options stay the same. Features that would send data around the proxy are off:
 
 - Claude: claude.ai connectors, Claude in Chrome, cloud and remote sessions, cloud reviews, remote agents (they run locally instead), background sessions, tools that upload files or start remote work, and `--settings`.
-- agy: the shared server, remote sessions and direct network access.
+- agy: the shared server, the web hub, remote sessions and agents, Remote Control and direct network access. Telemetry and updates are blocked too. Run `agy login` and `agy update` without `anon`.
+- agy works with a Google account or a [Gemini API key](https://antigravity.google/docs/cli/install). Google Cloud credentials (ADC) and custom gateways are refused.
 - Both: starting another cloud assistant from inside the session. Claude blocks the common ones. agy is only told not to.
 
 Placeholders can still appear in Claude's visible thinking, in commands that would send data over the network, and in place of secrets in shell commands.
@@ -85,6 +86,26 @@ Shell commands receive real non-secret values unless they look like network use.
 
 State lives in `cli-anonymizer` in the data folder. Models live beside it in `ai-cli-anonymizer/models`. The SQLite cache stores keyed hashes and span metadata. Saved choices are encrypted on write. Anyone with both `known.json` and the adjacent `key` can read them. Keep both when moving an installation.
 
+## How much it catches
+
+| Kind | Values | Rizzo | GLiNER2 | Rules | All | Asked |
+|---|---|---|---|---|---|---|
+| Names | 456 | 85% | 86% | 0% | 93% | 97% |
+| Companies | 292 | 37% | 67% | 0% | 78% | 87% |
+| Addresses | 202 | 87% | 92% | 1% | 97% | 97% |
+| Phones and emails | 136 | 96% | 51% | 60% | 97% | 97% |
+| Birth dates | 29 | 0% | 100% | 0% | 100% | 100% |
+| Bank data | 68 | 87% | 99% | 22% | 99% | 100% |
+| Documents | 29 | 90% | 69% | 3% | 90% | 97% |
+| Passwords and keys | 31 | 3% | 71% | 52% | 87% | 87% |
+| **Total** | 1243 | 71% | 79% | 9% | 91% | 94% |
+
+Rizzo and GLiNER2 are the two models, each alone. "All" is everything together without questions. "Asked" adds the values that the review window shows you.
+
+A value counts as caught only if every letter and digit of it is hidden. Dates, times, amounts, places on their own and internal customer numbers stay visible on purpose, so they do not count. An address counts up to its first comma, a name without its title. Templates such as `[Recipient Name]` and stand-ins such as John Doe are left out.
+
+The documents are the first 100 with private data, after a fixed shuffle, from the test sets of [Gretel finance](https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual) (Italian and English) and [NVIDIA Nemotron-PII](https://huggingface.co/datasets/nvidia/Nemotron-PII). All of it is synthetic. Your documents can give other results. `bench/public.py` repeats the measurement.
+
 ## Optional integrations
 
 - `--anon-type` enables restoration of non-secret values for supported computer-use typing calls on Hyprland. A matching open window enables typing automatically without a separate confirmation.
@@ -97,6 +118,8 @@ agy mcp add gmail-local -- "$HOME/.local/share/gmail-readonly-mcp/.venv/bin/pyth
 
 ## Develop and verify
 
+Everything but the message format is shared: `engine.py`, `rules.py`, `policy.py`, `privacy.py`, `scan.py` and `shared.py` serve both clients. `claude_api.py` and `agy.py` only say which fields hold text and how replies stream. `tests/test_connectors.py` fails if the two ever mask, ask or restore differently.
+
 ```sh
 git clone https://github.com/webinadvance/ai-cli-anonymizer.git
 cd ai-cli-anonymizer
@@ -108,7 +131,7 @@ uv run python -m bench.run --extended
 uv run python -m bench.offline
 ```
 
-`bench.offline` runs the installed Claude Code against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ANON_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models and `bench.offline` for releases and on request.
+`bench.offline` runs the installed Claude Code (`claude`) or Antigravity CLI (`agy`, `agy-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ANON_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models and `bench.offline` for releases and on request.
 
 The request benchmark checks both adapters locally. It covers 27 original cases and 200 template variations. It checks full reconstruction and reports extra masking, including a known Italian nickname false positive. This is a regression suite, not an estimate of real-world accuracy. CI downloads OCR data only. The optional `bench.e2e` harness runs live Claude sessions and may incur costs.
 

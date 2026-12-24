@@ -2,7 +2,7 @@
 
 # AI CLI Anonymizer
 
-**Use Claude Code without sending your private data to the AI.**<br>
+**Use Claude Code and Antigravity CLI without sending your private data to the AI.**<br>
 The AI works with placeholders. You see the real values.
 
 [![PyPI](https://img.shields.io/pypi/v/ai-cli-anonymizer?label=PyPI)](https://pypi.org/project/ai-cli-anonymizer/)
@@ -13,7 +13,7 @@ The AI works with placeholders. You see the real values.
 
 ## Install
 
-You need [Claude Code](https://code.claude.com/docs), signed in, and about 3 GB of disk and memory.
+You need [Claude Code](https://code.claude.com/docs) or [Antigravity CLI](https://antigravity.google/docs/cli/overview), signed in, and about 3 GB of disk and memory.
 
 **Linux and macOS**
 
@@ -32,10 +32,10 @@ It asks if you also want PDFs and images. Run it again to update.
 ## Use
 
 ```sh
-anon claude
+anon claude   # or: anon agy
 ```
 
-That's it. If a value is doubtful, a window asks you first. Claude Code works as usual, except for [a few features](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
+That's it. If a value is doubtful, a window asks you first. Both work as usual, except for [a few features](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
 
 <div align="center">
 
@@ -57,9 +57,21 @@ That's it. If a value is doubtful, a window asks you first. Claude Code works as
 | `anon claude --anon-strict` | Also masks dates, places and partial names |
 | `anon scan ./documents` | Choose what to hide before you start |
 | `anon setup --documents` | Add PDFs and images later |
-| `anon agy` | Antigravity CLI (experimental, tried on Linux only) |
 
 More in the [guide](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md), including [pip and unattended installs](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md#install).
+
+## How much it catches
+
+Private values in 300 public test documents that were not written for this tool and not used to tune it:
+
+| Documents | Masked by itself | Masked or asked | Got through |
+|---|---|---|---|
+| Italian, finance | 83% | **90%** | 10% |
+| English, mixed | 97% | **98%** | 2% |
+| English, finance | 92% | **94%** | 6% |
+| **All 1,243 values** | 91% | **94%** | 6% |
+
+"Asked" counts what the review window shows you, one or two questions per document. The rest got through. How this is counted, and how to repeat it, is in the [guide](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md#how-much-it-catches).
 
 ## Limits
 

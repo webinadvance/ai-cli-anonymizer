@@ -1,7 +1,8 @@
-"""One real Claude Code session through the anonymizer with an invented provider on this computer: no account, no cost.
+"""One real session of Claude Code or Antigravity CLI through the anonymizer with an invented provider on this computer: no account, no cost.
 
-    uv run python -m bench.offline [--review]
-With --review the review windows open and are answered with real keys (hide everything, save), which needs sudo on Linux and macOS.
+    uv run python -m bench.offline [claude | agy | agy-key] [--review]
+agy uses an invented Google account, agy-key an invented Gemini API key. With --review the review windows open and are
+answered with real keys (hide everything, save), which needs sudo on Linux and macOS.
 The provider asks to read two files, then has a name written by every shell the client offers, then replies with it.
 """
 import asyncio
@@ -11,7 +12,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -19,46 +19,53 @@ from pathlib import Path
 from aiohttp import web
 
 from anonymizer import MODELS, WINDOWS
+from anonymizer.policy import COMMON
 from bench.e2e import HERE, NOTE
 
 NAME = "Elena Bertolazzi"
-PRIVATE = ["Bertolazzi", "0182", "Glicini", "Zanotti", "47120936", Path.home().name]
+PRIVATE = ["Bertolazzi", "0182", "Glicini", "Zanotti", "47120936", "Quaglierini", *({Path.home().name} - COMMON)]
 SHELLS = {"Bash": "printf %s '{0}' > '{1}/Bash.txt'", "PowerShell": "[IO.File]::WriteAllText('{1}/PowerShell.txt', '{0}')"}
-LAUNCH = "import sys; from anonymizer import cli, proxy; proxy.Proxy.__init__.__defaults__ = (sys.argv.pop(1), *proxy.Proxy.__init__.__defaults__[1:]); cli.run()"
+LAUNCH = """import sys
+from anonymizer import agy, cli, proxy
+url = sys.argv.pop(1)
+proxy.Proxy.__init__.__defaults__ = (url, *proxy.Proxy.__init__.__defaults__[1:])
+agy.UPSTREAM = agy.AgyProxy.gemini = url
+cli.run()"""
 
 
-def content(body):
-    """What an attentive model would do next."""
-    text = json.dumps(body["messages"], ensure_ascii=False)
+def next_step(text, folder, calls, shells):
+    """What an attentive model would do: read, then write with every shell, then answer. Pairs of (tool, argument), or the answer."""
+    if not calls:
+        return [("read", f"{folder}/{f}") for f in ("nota.txt", "text.pdf")]
+    tag = (re.search(r"Cliente: ([A-Z]+_[0-9a-f]{8})", text) or ["", "NOTHING"])[1]
+    if calls == 2:
+        return [(s, SHELLS[s].format(tag, folder)) for s in shells]
+    return f"The client is {tag}. Shells: {' '.join(shells)}."
+
+
+def working_folder(body):
+    found = re.search(r"orking [Dd]irectory: ([^\\\n]+(?:\\\\[^\\\n]+)*)", json.dumps(body, ensure_ascii=False))
+    return json.loads(f'"{found[1]}"').replace("\\", "/") if found else "."
+
+
+# -- Anthropic ---------------------------------------------------------------
+def claude_blocks(body):
     offered = [t["name"] for t in body.get("tools", [])]
     if "Read" not in offered:  # a title or a summary
         return [{"type": "text", "text": "ok"}]
-    folder = re.search(r"orking directory: ([^\\\n]+(?:\\\\[^\\\n]+)*)", json.dumps([body.get("system"), body["messages"]], ensure_ascii=False))[1]
-    folder = json.loads(f'"{folder}"').replace("\\", "/")
-    calls = text.count('"type": "tool_use"')
-    if not calls:
-        return [{"type": "tool_use", "id": f"toolu_{n}", "name": "Read", "input": {"file_path": f"{folder}/{f}"}} for n, f in enumerate(("nota.txt", "text.pdf"))]
-    tag = re.search(r"Cliente: ([A-Z]+_[0-9a-f]{8})", text)[1]
-    shells = [s for s in SHELLS if s in offered]
-    if calls == 2:
-        return [{"type": "tool_use", "id": f"toolu_{s}", "name": s, "input": {"command": SHELLS[s].format(tag, folder), "description": "Save the name"}} for s in shells]
-    return [{"type": "text", "text": f"The client is {tag}. Shells: {' '.join(shells)}."}]
+    text = json.dumps(body["messages"], ensure_ascii=False)
+    step = next_step(text, working_folder([body.get("system"), body["messages"]]), text.count('"type": "tool_use"'), [s for s in SHELLS if s in offered])
+    if isinstance(step, str):
+        return [{"type": "text", "text": step}]
+    return [{"type": "tool_use", "id": f"toolu_{tool}{n}", "name": "Read", "input": {"file_path": value}} if tool == "read" else
+            {"type": "tool_use", "id": f"toolu_{tool}{n}", "name": tool, "input": {"command": value, "description": "Save the name"}} for n, (tool, value) in enumerate(step)]
 
 
-async def reply(request):
-    raw = await request.text()
-    request.app["seen"].append(raw)
-    if not request.path.endswith("/v1/messages"):
-        return web.json_response({"input_tokens": 1} if "count_tokens" in request.path else {"data": []})
-    body = json.loads(raw)
-    blocks = content(body)
+def claude_events(body):
+    blocks = claude_blocks(body)
     stop = "tool_use" if blocks[0]["type"] == "tool_use" else "end_turn"
     message = {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"], "content": blocks, "stop_reason": stop,
                "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
-    if not body.get("stream"):
-        return web.json_response(message)
-    out = web.StreamResponse(headers={"content-type": "text/event-stream"})
-    await out.prepare(request)
     events = [{"type": "message_start", "message": {**message, "content": [], "stop_reason": None}}]
     for i, b in enumerate(blocks):
         call = b["type"] == "tool_use"
@@ -69,8 +76,63 @@ async def reply(request):
                            {"type": "text_delta", "text": value[at:at + 7]}})
         events.append({"type": "content_block_stop", "index": i})
     events += [{"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 1}}, {"type": "message_stop"}]
+    return message, events
+
+
+# -- Google ------------------------------------------------------------------
+MODEL = "gemini-4-neon-high"
+ACCOUNT = {
+    "loadCodeAssist": {"currentTier": {"id": "free-tier", "name": "Free"}, "cloudaicompanionProject": "invented-project", "paidTier": {"id": "g1-pro-tier"}},
+    "fetchAvailableModels": {
+        "models": {MODEL: {"displayName": "Gemini", "model": "MODEL_PLACEHOLDER_M8", "supportsThinking": True, "supportsImages": True, "supportedMimeTypes": {"application/pdf": True, "image/png": True},
+                           "thinkingBudget": 1000, "recommended": True,
+                           "maxTokens": 1048576, "maxOutputTokens": 65535, "quotaInfo": {"remainingFraction": 1}, "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+                           "modelProvider": "MODEL_PROVIDER_GOOGLE"}},
+        "defaultAgentModelId": MODEL, "agentModelSorts": [{"displayName": "Recommended", "groups": [{"modelIds": [MODEL]}]}], "commandModelIds": [MODEL]}}
+
+
+def google_events(body):
+    request = body.get("request", body)
+    offered = [f["name"] for g in request.get("tools") or [] for f in g.get("functionDeclarations", [])]
+    text = json.dumps(request["contents"], ensure_ascii=False)
+    if "read_file" not in offered:
+        step = "ok"
+    else:
+        shell = "PowerShell" if WINDOWS else "Bash"
+        step = next_step(text, working_folder(request), text.count('"functionCall"'), [shell])
+    if isinstance(step, str):  # in pieces, so that a placeholder is cut in two
+        parts = [[{"text": step[at:at + 7]}] for at in range(0, len(step), 7)]
+    else:
+        parts = [[{"functionCall": {"id": f"call{n}", "name": "read_file", "args": {"Path": value}} if tool == "read" else
+                   {"id": f"call{n}{tool}", "name": "run_command", "args": {"CommandLine": value, "WaitMsBeforeAsync": 9000, "toolSummary": "Save the name"}}}
+                  for n, (tool, value) in enumerate(step)]]
+    out = []
+    for n, piece in enumerate(parts, 1):
+        candidate = {"index": 0, "content": {"role": "model", "parts": piece}, **({"finishReason": "STOP"} if n == len(parts) else {})}
+        event = {"candidates": [candidate], "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1, "totalTokenCount": 2}}
+        out.append({"response": event} if "request" in body else event)
+    return out
+
+
+async def reply(request):
+    raw = await request.text()
+    request.app["seen"].append(raw)
+    action = request.path.rpartition(":")[2]
+    if request.path.endswith("/v1/messages"):
+        body = json.loads(raw)
+        whole, events = claude_events(body)
+        stream = body.get("stream")
+    elif action.endswith("enerateContent"):
+        events = google_events(json.loads(raw))
+        whole, stream = events[0], action.startswith("stream")
+    else:
+        return web.json_response(ACCOUNT.get(action, {"input_tokens": 1} if "count" in request.path else {"data": []}))
+    if not stream:
+        return web.json_response(whole)
+    out = web.StreamResponse(headers={"content-type": "text/event-stream"})
+    await out.prepare(request)
     for e in events:
-        await out.write(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode())
+        await out.write((f"event: {e['type']}\n" if "type" in e else "").encode() + f"data: {json.dumps(e)}\r\n\r\n".encode())
     return out
 
 
@@ -101,18 +163,46 @@ def answer(done, windows):
             print("No window answered:", str(e)[:200])
 
 
+def prepare(client, home, env):
+    """An invented sign-in. Returns the arguments of the client."""
+    prompt = "Read nota.txt and text.pdf & save the client's name"
+    if client == "claude":
+        env |= {"CLAUDE_CONFIG_DIR": str(home / "claude"), "ANTHROPIC_API_KEY": "sk-ant-invented"}
+        if shutil.which("pwsh") or shutil.which("powershell"):
+            env["CLAUDE_CODE_USE_POWERSHELL_TOOL"] = "1"  # beside Bash
+        return ["claude", "--allowedTools=Read,Bash,PowerShell", "-p", prompt]
+    env |= {"HOME": str(home), "USERPROFILE": str(home)}  # never the real account of who runs this
+    folder = home / ".gemini/antigravity-cli"
+    folder.mkdir(parents=True)
+    if client == "agy-key":
+        (folder / "settings.json").write_text('{"modelProvider": "gemini"}', encoding="utf-8")
+        env["GEMINI_API_KEY"] = "invented"
+    else:
+        token = folder / "antigravity-oauth-token"
+        token.write_text(json.dumps({"auth_method": "consumer", "token": {
+            "access_token": "invented", "refresh_token": "invented", "token_type": "Bearer", "expiry": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 36000))}}), encoding="utf-8")
+        token.chmod(0o600)
+    return ["agy", "--dangerously-skip-permissions", "-p", prompt]
+
+
 def main():
     review = "--review" in sys.argv
+    client = next((a for a in sys.argv[1:] if not a.startswith("-")), "claude")
     seen, windows, done = [], [], threading.Event()
     if review:
         threading.Thread(target=answer, args=(done, windows), daemon=True).start()
     url = provider(seen)
     # In the home folder, so that its name must be masked and put back in every path.
     # No random folder name: it can look like a password, and shells never get those.
-    folder = Path.home() / "Anon Offline Test"
-    folder.mkdir()
-    with tempfile.TemporaryDirectory() as state:
-        models = Path(state, "ai-cli-anonymizer/models")
+    top = Path.home() / "Anon Offline Test"
+    top.mkdir()
+    try:
+        state = top / "state"
+        home = top / "Marco Quaglierini"
+        folder = (top if client == "claude" else home) / "project"
+        state.mkdir()
+        folder.mkdir(parents=True)
+        models = state / "ai-cli-anonymizer/models"
         models.parent.mkdir()
         if WINDOWS:
             import _winapi
@@ -121,26 +211,30 @@ def main():
             models.symlink_to(MODELS)
         (folder / "nota.txt").write_text(NOTE, encoding="utf-8")
         shutil.copy(HERE / "pdf/text.pdf", folder)
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
-        env |= {"XDG_DATA_HOME": state, "CLAUDE_CONFIG_DIR": str(Path(state, "claude")), "ANTHROPIC_API_KEY": "sk-ant-invented",
-                "PYTHONPATH": str(HERE.parent)}
-        if shutil.which("pwsh") or shutil.which("powershell"):
-            env["CLAUDE_CODE_USE_POWERSHELL_TOOL"] = "1"  # beside Bash
-        r = subprocess.run([sys.executable, "-c", LAUNCH, url, "claude", *([] if review else ["--no-review"]), "--allowedTools=Read,Bash,PowerShell", "-p", "Read nota.txt and text.pdf & save the client's name"],
-                           cwd=folder, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=400, stdin=subprocess.DEVNULL)
-        done.set()
-        if WINDOWS:
-            models.rmdir()  # the junction only
-        written = {f.stem: f.read_text(encoding="utf-8") for f in folder.glob("*.txt") if f.stem in SHELLS}
-    shutil.rmtree(folder)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "GEMINI", "AGY"))}
+        env |= {"XDG_DATA_HOME": str(state), "PYTHONPATH": str(HERE.parent)}
+        name, *args = prepare(client, home, env)
+        try:
+            r = subprocess.run([sys.executable, "-c", LAUNCH, url, name, *([] if review else ["--no-review"]), *args],
+                               cwd=folder, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=400, stdin=subprocess.DEVNULL)
+        finally:
+            done.set()
+            if WINDOWS:
+                models.rmdir()  # the junction only
+        written = {f.stem: f.read_text(encoding="utf-8-sig") for f in folder.glob("*.txt") if f.stem in SHELLS}
+        log = state / "cli-anonymizer" / ("sessions.log" if client == "claude" else "agy.log")
+        refused = [line for line in log.read_text(encoding="utf-8").splitlines() if "blocked" in line or "failed" in line] if log.exists() else []
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
     sent = "\n".join(seen)
-    print(r.stderr.strip(), r.stdout.strip(), sep="\n")
+    print(client, r.stderr.strip(), r.stdout.strip(), sep="\n")
     shells = (re.search(r"Shells: (.*)\.", r.stdout) or [0, ""])[1].split()
+    leaks = [m for w in PRIVATE for m in list(re.finditer(rf"(?<!\w){re.escape(w)}(?!\w)", sent, re.I))[:3]]
     checks = {
         "the reply holds the real name": NAME in r.stdout,
         "every shell wrote the real name": bool(shells) and written == dict.fromkeys(shells, NAME),
-        "the PDF went out as text": "Text of the PDF" in sent and '"document"' not in sent,
-        "nothing private went out": not [w for w in PRIVATE if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", sent, re.I)],
+        "the PDF went out as text": "Text of the PDF" in sent and '"document"' not in sent and "inlineData" not in sent,
+        "nothing private went out": not leaks,
     }
     if review:
         print("Windows answered:", len(windows))
@@ -148,11 +242,11 @@ def main():
     for what, ok in checks.items():
         print("PASS" if ok else "FAIL", what)
     if not all(checks.values()):
+        print("Refused:", *refused[-6:], sep="\n  ")
         print("Written:", written, "Requests:", len(seen))
-        print("Shell results:", re.findall(r'.{0,300}"tool_use_id": "toolu_[BP]', sent)[:4])
-        for w in PRIVATE:
-            for m in list(re.finditer(rf"(?<!\w){re.escape(w)}(?!\w)", sent, re.I))[:3]:
-                print("Leak:", sent[max(0, m.start() - 80):m.end() + 40])
+        print("Results:", re.findall(r'.{0,300}"tool_use_id": "toolu_[BP]|"functionResponse".{0,400}', sent)[-4:])
+        for m in leaks:
+            print("Leak:", sent[max(0, m.start() - 80):m.end() + 40])
     return not all(checks.values())
 
 

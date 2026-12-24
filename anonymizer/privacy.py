@@ -4,7 +4,7 @@ import re
 import unicodedata
 from functools import lru_cache
 
-from . import rules
+from . import WINDOWS, rules
 
 from .policy import COMMON, PLACEHOLDER, _DOCUMENT
 
@@ -367,13 +367,39 @@ def _one_path(text, m):
     return m[0]
 
 
+_MORE = re.compile(r"""(?:[ \t]+[^\s"'<>|\\/]+){1,6}""")
+
+
+def _on_disk(path):
+    path = path.replace("\\\\", "\\")  # as JSON writes it
+    if WINDOWS and re.match(r"/[A-Za-z]/", path):  # as Git Bash writes it
+        path = f"{path[1]}:{path[2:]}"
+    try:
+        return os.path.exists(os.path.expanduser(path))
+    except (OSError, ValueError):
+        return False
+
+
+def _through_spaces(text, start, end):
+    """Where the path really ends: C:\\Users\\Name Surname\\.claude is one path, "/tmp/a and b" is not. The disk knows."""
+    while more := _MORE.match(text, end):
+        stops = [end + m.end() for m in re.finditer(r"\S+", more[0])]
+        found = next((e for stop in reversed(stops) for e in (stop, start + len(text[start:stop].rstrip(".,;:)]}`*")))
+                      if e > end and _on_disk(text[start:e])), None)
+        if not found:
+            break
+        end = found + len(re.match(r"""[^\s"'<>|]*""", text[found:])[0])
+    return end
+
+
 def path_stems(text):
     if '/' not in text and '\\' not in text:
         return
     taken = []
     for m in _PATH.finditer(text):
         found = _one_path(text, m)
-        end = m.start() + len(found)
+        end = _through_spaces(text, m.start(), m.start() + len(found))
+        found = text[m.start():end]
         stem = found.rstrip('.,;:)]}')
         if len(stem) < 3 or PLACEHOLDER.search(stem):
             continue

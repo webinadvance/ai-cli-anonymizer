@@ -15,9 +15,10 @@ from aiohttp import web
 
 from .policy import PLACEHOLDER
 from .privacy import ResidualData
-from .claude_api import Blocked, StreamRestorer, anonymize_request, replies_in_json, restore_message
+from .claude_api import StreamRestorer, anonymize_request, replies_in_json, restore_message
 from .engine import Engine
 from .scan import Refused
+from .shared import Blocked
 
 HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade",
        "proxy-authorization", "proxy-connection", "accept-encoding", "content-encoding", "expect"}

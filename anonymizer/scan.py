@@ -210,7 +210,8 @@ def candidates(engine: Engine, texts: list[str], names: list[str]) -> list[dict]
         for s in by_models:  # noticed, but not believed: towns, lone words
             a, b = grow_to_word(text, s.start, s.end)
             value = text[a:b]
-            if s.label != "SECRET" and re.search(r"[^\W\d_]{3}", value) and not any(x in value or value in x for x in secrets if value):
+            numbers = s.source == "doubt" and s.label not in ("PERSON", "ORG") and sum(c.isdigit() for c in value) >= 6
+            if s.label != "SECRET" and (numbers or re.search(r"[^\W\d_]{3}", value)) and not any(x in value or value in x for x in secrets if value):
                 add(value, CANON.get(s.label, s.label), False, text, a)
     for name in names:  # models have little to go on in file names
         for word in re.findall(r"[A-ZÀ-Þ][a-zà-ÿ]{3,}", Path(name).stem):

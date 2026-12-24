@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 from urllib.request import urlopen
@@ -68,10 +69,17 @@ def install(target, digest, download):
     tmp = ROOT / ".partial"
     tmp.mkdir(exist_ok=True)
     part = tmp / target.name
-    try:
-        download(part)
-    except OSError as e:  # every network error of urllib and huggingface-hub
-        raise SystemExit(f"Cannot download {target.name} ({type(e).__name__}). Check the connection and free disk space, "
+    for wait in (5, 20, 60, None):
+        try:
+            download(part)
+            break
+        except OSError as e:  # every network error of urllib and huggingface-hub
+            error = e
+        if wait:
+            print(f"Cannot download {target.name} ({type(error).__name__}). Trying again in {wait} seconds.", flush=True)
+            time.sleep(wait)
+    else:
+        raise SystemExit(f"Cannot download {target.name} ({type(error).__name__}). Check the connection and free disk space, "
                          "then run anon setup again. Finished files are kept.") from None
     if not valid(part, digest):
         shutil.rmtree(tmp)

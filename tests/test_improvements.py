@@ -11,6 +11,78 @@ from bench import corpus
 
 
 class RegressionTests(unittest.TestCase):
+    def test_sure_doubtful_or_ignored(self):
+        from anonymizer.detectors import judge
+        from anonymizer.policy import filter_spans
+        from anonymizer.scan import candidates
+        from anonymizer.spans import Span
+
+        def verdict(value, label, score):
+            text = f"with {value} today"
+            got = judge(text, Span(5, 5 + len(value), label, "gliner", score))
+            return got and {"gliner": "sure", "doubt": "ask"}[got.source]
+        for value, label, score, wanted in (
+                ("Bianchi & Verdi Law Firm", "ORG", .6, "sure"), ("Falegnameria Zanotti S.r.l.", "ORG", .55, "sure"), ("Zahra Products", "ORG", .95, "sure"),
+                ("Zahra Products", "ORG", .6, "ask"), ("Samsung", "ORG", .95, "ask"), ("Samsung", "ORG", .5, None), ("numpy", "ORG", .99, None),
+                ("state_dict", "ORG", .9, None), ("[Hotel Name]", "ORG", .9, None),
+                ("Elena Bertolazzi", "PERSON", .6, "sure"), ("Elena Bertolazzi", "PERSON", .4, "ask"), ("borrower", "PERSON", .4, None),
+                ("347 555 0182", "PHONE", .4, "ask"), ("phone number", "PHONE", .4, None), ("hunter2", "SECRET", .4, None)):
+            with self.subTest(value=value, score=score):
+                self.assertEqual(verdict(value, label, score), wanted)
+        text = "We called Samsung on 347 555 01829 today"
+        doubts = [Span(10, 17, "ORG", "doubt", .8), Span(21, 34, "PHONE", "doubt", .4)]
+        self.assertEqual(filter_spans(text, [], doubts), [])
+
+        class Models:
+            def _models(self, content):
+                return doubts if content else []
+        shown = candidates(Models(), [text], [])
+        self.assertEqual({c["value"]: c["sure"] for c in shown}, {"Samsung": False, "347 555 01829": False})
+
+    def test_pins(self):
+        from anonymizer import rules
+        for text in ("**PIN:** 2234", "The pin for the audit records is 1988.", "Enter your PIN, which is 745192.", "The PUK code is **768312**.",
+                     'AcctPin="162322"', "account\\_pin: 493495", "the monitoring pin will be 4842.", "il PIN della carta è 4821", '{"pin": "8812"}'):
+            with self.subTest(text):
+                self.assertEqual({(s.label, text[s.start:s.end].isdigit()) for s in rules.detect(text)}, {("SECRET", True)})
+        for text in ("Use pin 17 and pin 18", "spin: 2000", "mapping = 1234", "Pinned in 2024", "the pin header has 2024 parts"):
+            with self.subTest(text):
+                self.assertEqual(rules.detect(text), [])
+
+    def test_product_names_found_in_part(self):
+        from anonymizer.policy import filter_spans
+        from anonymizer.spans import Span
+        text = "You are Antigravity, and Gravity Rossi is a person"
+        found = [Span(12, 19, "FULLNAME", "rizzo", .5), Span(25, 38, "FULLNAME", "rizzo", .9)]
+        self.assertEqual([text[s.start:s.end] for s in filter_spans(text, [], found)], ["Gravity Rossi"])
+
+    def test_temporary_folders_are_not_passwords(self):
+        from anonymizer.policy import filter_spans
+        from anonymizer.spans import Span
+        apple = "609dj45d7gl546wl1mn7dsbh0000gn"
+
+        def kept(text, value):
+            at = text.index(value)
+            return bool(filter_spans(text, [], [Span(at, at + len(value), "SECRET", "gliner", .9)]))
+
+        for text, value in ((f"TMPDIR=/var/folders/td/{apple}/T/", apple), (f"/private/var/folders/td/{apple}/T/tmplqq19rlv/x", "tmplqq19rlv"),
+                            ("/tmp/tmp.QbK3xT9aLw/out.txt", "tmp.QbK3xT9aLw"), (r"C:\Users\x\AppData\Local\Temp\tmpab3k9x2q\a", "tmpab3k9x2q")):
+            with self.subTest(text):
+                self.assertFalse(kept(text, value))
+        for text, value in (("login with tmp.QbK3xT9aLw", "tmp.QbK3xT9aLw"), ("/tmp/Blue-Harbor-42/x", "Blue-Harbor-42"),
+                            (f"the key is {apple}", apple), ("/tmp/tmpQbK3-Blue-Harbor-42", "tmpQbK3-Blue-Harbor-42")):
+            with self.subTest(text):
+                self.assertTrue(kept(text, value))
+
+    def test_cadastral_data(self):
+        from anonymizer import rules
+        for text in ("foglio 12, particella 345, subalterno 7", "Fg. 112 Part. 20457 Sub. 12", "foglio 5 mappale 88 sub 3", "foglio n. 9, p.lla n. 1201", "fg 3, mapp. 44/2", "particella 345 sub. 7"):
+            with self.subTest(text):
+                found = rules.detect(f"Catasto di Lucca, {text}, rendita 300")
+                self.assertEqual([(s.label, s.end - s.start) for s in found], [("CADASTRE", len(text))])
+        for text in ("vedi foglio 3 del quaderno", "foglio 2 di 10", "part. 4 del testo", "la particella 10.5", "foglio 1, parte 2"):
+            self.assertEqual(rules.detect(text), [])
+
     def test_final_requests(self):
         for doc in corpus.extended():
             if doc.name not in ("pin_allarme", "minuscolo_chat") and doc.name in {d[0] for d in corpus.RAW}:

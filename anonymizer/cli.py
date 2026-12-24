@@ -170,8 +170,10 @@ def main() -> int:
             return 0
         if "--anon-images" in options:
             raise SystemExit("[anon] agy always converts PDFs and images locally")
-        if any(k.startswith("AGY_LLM_GATEWAY_") or k in ("GEMINI_BASE_URL", "CLOUD_CODE_URL", "GEMINI_API_KEY") for k in clean_env):
-            raise SystemExit("[anon] alternate gateway or provider configured")
+        if other := [k for k in clean_env if k.startswith("AGY_LLM_GATEWAY_") or k in ("GEMINI_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_VERTEX_BASE_URL", "CLOUD_CODE_URL")]:
+            raise SystemExit(f"[anon] {other[0]} is set: custom gateways are not supported")
+        if clean_env.get("AGY_ADC_AUTH", "").lower() in ("1", "true"):
+            raise SystemExit("[anon] AGY_ADC_AUTH is set: Google Cloud credentials are not supported yet. Sign in with a Google account or use a Gemini API key")
         agy.command(binary, rest, "")
         STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
         log = STATE / "agy.log"
@@ -229,10 +231,9 @@ def main() -> int:
         command, env = agy.command(binary, rest, url)
         env["ANON_GMAIL"] = "1" if gmail else "0"
         proxy.log(phase="listening")
-        say("experimental agy routing: use synthetic data until logs confirm interception")
     else:
         command, env = claude_command(binary, rest, url, Path(folder.name), gmail)
-        say("ready to check model requests routed through this proxy")
+    say("ready to check model requests routed through this proxy")
     # The terminal sends Ctrl-C to both processes; only the CLI should react to it.
     signal.signal(signal.SIGINT, lambda *_: None)
     child = subprocess.Popen(command, env={**clean_env, **env})

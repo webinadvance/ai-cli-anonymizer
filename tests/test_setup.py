@@ -1,7 +1,10 @@
 """The questions of anon setup and the programs it installs. Nothing is installed here."""
+import hashlib
 import io
+import tempfile
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from anonymizer import setup
@@ -65,6 +68,21 @@ class SetupTests(unittest.TestCase):
         self.assertIn("brew.sh", self.programs(["--documents"], system="Darwin", there=())[1])
         out = self.programs(["--documents"], system="Windows", there=("winget",), code=0x8A15002B)[1]
         self.assertNotIn("did not work", out)
+
+    def test_downloads_are_repeated(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(setup, "ROOT", Path(folder)), patch.object(setup.time, "sleep") as sleep, redirect_stdout(io.StringIO()):
+            tries = []
+
+            def download(part, failures):
+                tries.append(1)
+                if len(tries) <= failures:
+                    raise ConnectionError
+                part.write_bytes(b"x")
+            digest = hashlib.sha256(b"x").hexdigest()
+            setup.install(Path(folder, "a"), digest, lambda part: download(part, 2))
+            self.assertEqual((len(tries), sleep.call_count, Path(folder, "a").read_bytes()), (3, 2, b"x"))
+            with self.assertRaisesRegex(SystemExit, "Cannot download b"):
+                setup.install(Path(folder, "b"), digest, lambda part: download(part, 99))
 
     def test_unknown_option(self):
         with self.assertRaises(SystemExit):
