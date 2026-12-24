@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/icon.png" width="128" alt="Zytto: a letter Z with a mask over its eyes and a zipper for a mouth">
+<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/icon.png" width="128" alt="Zytto: a white letter Z on a tile that is half teal and half purple">
 
 # Zytto
 
