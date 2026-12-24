@@ -9,11 +9,11 @@ The AI works with placeholders. You see the real values.
 
 [![Tests](https://github.com/webinadvance/ai-cli-anonymizer/actions/workflows/test.yml/badge.svg)](https://github.com/webinadvance/ai-cli-anonymizer/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/webinadvance/ai-cli-anonymizer?include_prereleases&label=release)](https://github.com/webinadvance/ai-cli-anonymizer/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/LICENSE)
 
-[Quick start](#quick-start) · [Usage](#usage) · [How it works](#how-it-works) · [Guide](GUIDE.md)
+[Quick start](#quick-start) · [Usage](#usage) · [How it works](#how-it-works) · [Guide](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md)
 
-<img src="assets/how-it-works.gif" width="820" alt="Cartoon: a developer uses Claude Code as usual. A robot on their computer replaces a name, phone and password with placeholders. The AI cloud sees only placeholders, and the reply comes back with the real name.">
+<img src="https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/assets/how-it-works.gif" width="820" alt="Cartoon: a developer uses Claude Code as usual. A robot on their computer replaces a name, phone and password with placeholders. The AI cloud sees only placeholders, and the reply comes back with the real name.">
 
 </div>
 
@@ -30,7 +30,7 @@ Same interface, same commands, same login. You type real names and get real name
 
 <div align="center">
 
-<img src="assets/demo.gif" width="820" alt="Terminal demo: a file with a name, phone, email, IBAN and password is reviewed locally. Claude answers with the real values, while the logged request holds only placeholders.">
+<img src="https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/assets/demo.gif" width="820" alt="Terminal demo: a file with a name, phone, email, IBAN and password is reviewed locally. Claude answers with the real values, while the logged request holds only placeholders.">
 
 <sub>Real session with invented data. Waiting time shortened.</sub>
 
@@ -85,7 +85,7 @@ To update, run `uv tool upgrade ai-cli-anonymizer`, then `anon setup`. Your mode
 | `anon watch` | Show requests from sessions started with `--anon-log` |
 | `anon forget` | Remove a saved choice |
 
-Add your usual Claude Code or agy options at the end. A few features that would bypass the proxy are off, such as claude.ai connectors and cloud sessions. See the [guide](GUIDE.md#what-changes-in-a-session).
+Add your usual Claude Code or agy options at the end. A few features that would bypass the proxy are off, such as claude.ai connectors and cloud sessions. See the [guide](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md#what-changes-in-a-session).
 
 ## How it works
 
@@ -103,10 +103,10 @@ Add your usual Claude Code or agy options at the end. A few features that would 
 - `--anon-log` saves requests and replies as plain text on your computer.
 - Shell commands can receive real values that are not secrets. Read them before you approve.
 
-More in the [privacy guide](GUIDE.md).
+More in the [privacy guide](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md).
 
 ## Contributing
 
-Bug reports and pull requests are welcome. Please use invented data only. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports and pull requests are welcome. Please use invented data only. See [CONTRIBUTING.md](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/CONTRIBUTING.md).
 
-[MIT license](LICENSE)
+[MIT license](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/LICENSE)

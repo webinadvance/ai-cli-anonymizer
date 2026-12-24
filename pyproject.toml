@@ -1,6 +1,6 @@
 [project]
 name = "ai-cli-anonymizer"
-version = "0.3.0"
+version = "0.3.0b2"
 description = "Masks private data on your computer before Claude Code or agy sends it to the model provider"
 readme = "README.md"
 license = "MIT"

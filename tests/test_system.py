@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -124,7 +125,8 @@ class WindowTests(unittest.TestCase):
                 for line in subprocess.run(["ps", "-axo", "pid=,tty=,comm="], capture_output=True, text=True, check=True).stdout.splitlines():
                     pid, tty, name = line.split(None, 2)
                     if f"/dev/{tty}" == where and "login" not in name:  # login belongs to root
-                        os.kill(int(pid), signal.SIGHUP)
+                        with suppress(ProcessLookupError):  # it ended together with the one before
+                            os.kill(int(pid), signal.SIGHUP)
         got = []
 
         def ask():

@@ -34,3 +34,10 @@ jobs:
           uv tool install .
           cd /
           "$(uv tool dir --bin)/anon" --help
+      - name: Install as from PyPI
+        run: |
+          uv build --wheel
+          uv tool install --force --python 3.12 --torch-backend cpu dist/*.whl
+          cd /
+          "$(uv tool dir --bin)/anon" --help
+          "$(ls "$(uv tool dir)"/ai-cli-anonymizer/{bin/python,Scripts/python.exe} 2>/dev/null)" -c "import torch, onnxruntime, gliner2; print('torch', torch.__version__); assert not torch.cuda.is_available() and torch.version.cuda is None"
