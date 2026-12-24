@@ -241,6 +241,65 @@ def _flat(text: str) -> str:
     return "".join(n if len(n := unicodedata.normalize("NFKC", c)) == 1 else c for c in text)
 
 
+# The lines for machines at the bottom of passports and ID cards repeat name, number and birth date with "<" in between:
+# P<ITAROSSI<<MARIO<<<<. The country is glued to the surname, so nothing else finds it. OCR may read "<" as «, K or c and add spaces.
+_FILL = "<\u00ab\u2039"
+_MRZ_HINT = re.compile(rf"[{_FILL}] ?[{_FILL}]|\u00ab|&lt;&lt;|KKKKK|[MFX<]\d{{6}}")
+_MRZ_WORD = re.compile(rf"(?:[A-Za-z0-9{_FILL}]|&lt;)+")
+_MRZ_NAMES = re.compile(r"[A-Z][A-Z<][A-Z<]{3}[A-Z<]*[A-Z]<<[A-Z][A-Z<]*")
+# number, country, birth date, sex, expiry date: enough by itself, also without any "<"
+_MRZ_DATES = re.compile(r"(?<![A-Z0-9])(?:[A-Z0-9<]{9} ?[0-9O] ?[A-Z<]{1,3} ?[0-9OISBZ]{6} ?[0-9O] ?[MFX<] ?[0-9OISBZ]{6} ?[0-9O]|"
+                        r"[0-9OISBZ]{6}[0-9O][MFX<][0-9OISBZ]{6}[0-9O][A-Z<]{3})[A-Z0-9<]*")
+
+
+def _mrz_groups(line: str) -> list[tuple[int, int, str]]:
+    """(start, end, how it reads) of words in capitals or with "<", with only spaces in between."""
+    out, group = [], []
+    for m in [*_MRZ_WORD.finditer(line), None]:
+        word = m and re.sub(rf"[{_FILL}]|&lt;", "<", m[0])
+        fits = m and ("<" in word or re.fullmatch(r"[A-Z0-9]+", word))
+        if group and not (fits and line[group[-1][1]:m.start()].strip(" ") == ""):
+            found = "".join(w for _, _, w in group)
+            if len(found) >= 20 and sum(c.islower() and c not in "ceks" for c in found) <= len(found) / 5:
+                out.append((group[0][0], group[-1][1], found))
+            group = []
+        if fits:
+            group.append((m.start(), m.end(), word))
+    return out
+
+
+def _mrz(text: str) -> list[tuple[int, int]]:
+    if not _MRZ_HINT.search(text):
+        return []
+    lines = [m.span(1) for m in re.finditer(r"\\[nrt]|((?:[^\r\n\\]|\\(?![nrt]))+)", text) if m[1] and not m[1].isspace()]  # in JSON a line break is written \n
+    out, sure = [], set()
+    for n, (start, end) in enumerate(lines):
+        line = text[start:end]
+        if not _MRZ_HINT.search(line):
+            continue
+        spans = [m.span() for m in _MRZ_DATES.finditer(re.sub(rf"[{_FILL}]", "<", line))]
+        for a, b, found in _mrz_groups(line):
+            fill = found.count("<")
+            fill += fill and sum(map(len, re.findall("K{5,}", found)))
+            if found[0] != "<" and re.search(r"[A-Z0-9]{3}", found) and (fill >= 5 or _MRZ_NAMES.fullmatch(found)):
+                spans.append((a, b))
+        if spans:
+            sure.add(n)
+            out += [(start + a, start + b) for a, b in spans]
+    for n in {k for n in sure for k in (n - 2, n - 1, n + 1, n + 2)} - sure:  # a full line has hardly any "<", or none
+        if 0 <= n < len(lines):
+            start, end = lines[n]
+            out += [(start + a, start + b) for a, b, found in _mrz_groups(text[start:end]) if "<" in found or sum(c.isdigit() for c in found) >= 6]
+    return out
+
+
+# The models find these too, but a number that says what it is needs no guess.
+_DOCUMENT = re.compile(
+    r"(?i:\b(?:passport|passaporto|carta d['\u2019 ]identit\u00e0|identity card|id card|patente(?: di guida)?|driv(?:er|ing)(?:['\u2019]?s)? licen[cs]e|permesso di soggiorno|residence permit|"
+    r"ssn|social security|dni|nie|national insurance|ni number|bsn|pesel|steuer-id|tessera sanitaria|personalausweis|reisepass|passeport)\b)"
+    r"(?i:[ \t]{0,3}(?:/[ \t]{0,3}[a-z]+)?[ \t]{0,3}(?:number|numero|num\.?|nummer|no\.?|nr\.?|n\.?[\u00b0\u00ba]?|#))?[ \t]{0,3}(?:is|\u00e8)?[ \t]{0,3}[:=]?\s{0,3}"
+    r"([A-Z0-9](?:[ -]?[A-Z0-9]){5,19})(?![\w-])")
+
 STRUCTURED = {"EMAIL", "PHONE", "IBAN", "CF", "CARD", "PIVA"}
 
 
@@ -270,6 +329,8 @@ def detect(text: str, *, structured_only=False) -> list[Span]:
         if any(s.label == "EMAIL" for s in out):
             return [s for s in detect(text) if s.label in STRUCTURED]
     else:
+        out += [Span(a, b, "PASSPORT", "rules") for a, b in _mrz(text)]
+        out += [Span(*m.span(1), "PASSPORT", "rules") for m in _DOCUMENT.finditer(text) if sum(c.isdigit() for c in m[1]) >= 5]
         known = [s for s in out if s.label == "SECRET"]
         for m in _LABELLED.finditer(text):
             if _odd(m[1]) and not any(s.start < m.end(1) and m.start(1) < s.end for s in known):

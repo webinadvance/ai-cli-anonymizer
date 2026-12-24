@@ -90,6 +90,24 @@ class SessionLeakTests(unittest.TestCase):
             text = f"q=%2Fstrasse&f={name}"
             self.assertEqual(e.restore(privacy.mask_leaks(text, e)), text)
 
+    def test_the_lines_for_machines_on_passports_and_id_cards(self):
+        passport = "P<ITABERTOLAZZI<<ELENA<MARIA<<<<<<<<<<<<<<<<<<\nYA12345674ITA8501014F3001012<<<<<<<<<<<<<<04"
+        for text in (passport, passport.replace("<", "\u00ab"), passport.replace("<", "&lt;"), json.dumps({"mrz": passport}),
+                     passport.replace("ITA8501", " ITA8501").replace("<<<<<<<<", "<<<< <<<<"),
+                     "P<ITABERTOLAZZIKKELENAKMARIAKKKKKKKKKKKKKKKK\nYA12345674ITA8501014F3001012BRTLNE85A41H501Z04",
+                     "C<ITACA12345AA4<<<<<<<<<<<<<<<\n8501014F3001012ITA<<<<<<<<<<<8\nBERTOLAZZI<<ELENA<<<<<<<<<<<<<"):
+            with self.subTest(text[:60]):
+                e = Engine([], b"k" * 32)
+                self.addCleanup(e.pool.shutdown)
+                sent = e.anonymize_many([(f"Surname\nBERTOLAZZI\n\n{text}\n", False)])[0].partition("\n\n")[2]
+                self.assertNotRegex(sent, "BERTOLAZZI|ELENA|MARIA|12345|850101|300101|BRTLNE")
+                self.assertEqual(e.restore(sent), text + "\n")
+        for text in ("Passport No.\nYA1234567", "Carta d'identità n. CA12345AA", "SSN: 536-22-1234", "DNI 12345678Z"):
+            self.assertEqual([s.label for s in rules.detect(text)], ["PASSPORT"], text)
+        for code in ("<<<<<<< HEAD\nfoo\n>>>>>>> BRANCH", "std::cout << VALUE << OTHER << std::endl;", "X = A<<B<<C<<D<<E<<F<<G<<H", "cat <<EOF > FILE.TXT",
+                     "npm install passport-google-oauth20", "\u00abBUONGIORNO A TUTTI\u00bb \u00abCIAO\u00bb"):
+            self.assertEqual(rules.detect(code), [], code)
+
     def test_a_password_with_a_space_after_a_path(self):
         self.e._tag("SECRET", "Harbor 42/blue")
         self.e._promote("Harbor 42/blue")
