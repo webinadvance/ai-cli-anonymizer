@@ -57,6 +57,14 @@ That's it. If a value is doubtful, a window asks you first. Both work as usual, 
 | `john.smith@example.com` | `EMAIL_3d0aba2b` |
 | `Blue-Harbor-42` | `SECRET_5afe6711` |
 
+## How it works
+
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/infographic.png" width="820" alt="The way of a request, in nine steps. On your computer: 1. Claude Code or Antigravity CLI sends John Smith. 2. Zytto, a local proxy in Python and aiohttp on 127.0.0.1, catches it. 3. Tesseract OCR and Poppler turn images and PDFs into text. 4. Fixed rules, Rizzo 0.3B on ONNX Runtime and GLiNER2 on PyTorch look for private data. 5. In doubt, a window asks you. 6. John Smith becomes PERSON_5a276416, made with HMAC-SHA256 and a local key. 7. If a known private value is still in there, nothing is sent. Then: 8. The AI sees placeholders. 9. Back on your computer, you see John Smith again.">
+
+</div>
+
 ## Images and PDFs stay on your computer
 
 By default, the AI never gets the image, screenshot or PDF itself. Zytto reads it **on your computer** and sends only the masked text. If it can't be read, it is held back.
