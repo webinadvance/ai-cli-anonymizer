@@ -7,8 +7,8 @@ from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from anonymizer import agy, cli, scan
-from anonymizer.engine import Engine
+from zytto import agy, cli, scan
+from zytto.engine import Engine
 from bench import corpus, e2e, requests
 
 

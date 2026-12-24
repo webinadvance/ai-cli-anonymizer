@@ -7,10 +7,10 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from anonymizer import agy, watch
-from anonymizer.engine import Engine
-from anonymizer.claude_api import anonymize_request, restore_input
-from anonymizer.proxy import Proxy
+from zytto import agy, watch
+from zytto.engine import Engine
+from zytto.claude_api import anonymize_request, restore_input
+from zytto.proxy import Proxy
 
 
 class WatchTests(unittest.TestCase):

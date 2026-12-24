@@ -1,7 +1,7 @@
-"""anon watch [--history] [--clear]
+"""zytto watch [--history] [--clear]
 
 Show outgoing model JSON and highlight placeholders. Start a logged session in
-another terminal with anon claude --anon-log or anon agy --anon-log.
+another terminal with zytto claude --zytto-log or zytto agy --zytto-log.
 --history  Replay older sessions too.
 --clear    Delete existing logs across all sessions before watching.
 Logs are plaintext. Headers, account bodies and traffic outside the proxy are excluded.
@@ -131,13 +131,13 @@ def main(args):
         print(__doc__)
         return 0
     if set(args) - {"--history", "--clear", "--all"}:
-        raise SystemExit("Unknown option. See anon watch --help")
+        raise SystemExit("Unknown option. See zytto watch --help")
     if "--clear" in args:
         clear_logs()
     watch = Watch(STATE / "bodies", "--history" in args)
-    print("Full model JSON from --anon-log sessions. Headers and account bodies excluded. HTTP status follows when available.")
+    print("Full model JSON from --zytto-log sessions. Headers and account bodies excluded. HTTP status follows when available.")
     print(f"{TAG} masked {OFF}  {SECRET} secret {OFF}  {EXAMPLE}example or unknown tag{OFF}  {FILE}attachment notice{OFF}")
-    print("Use anon claude --anon-log or anon agy --anon-log. Ctrl-C stops watching.", flush=True)
+    print("Use zytto claude --zytto-log or zytto agy --zytto-log. Ctrl-C stops watching.", flush=True)
     try:
         while True:
             watch.poll()

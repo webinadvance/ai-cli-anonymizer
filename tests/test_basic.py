@@ -1,9 +1,9 @@
 """Checks that need no model: python -m unittest"""
 import unittest
 
-from anonymizer import rules
-from anonymizer.detectors import decode_bio
-from anonymizer.spans import Span, mask, merge
+from zytto import rules
+from zytto.detectors import decode_bio
+from zytto.spans import Span, mask, merge
 from bench import corpus, run
 
 

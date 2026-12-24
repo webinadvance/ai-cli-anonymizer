@@ -15,11 +15,9 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import DATA, MODELS, rules, privacy
+from . import MODELS, STATE, rules, privacy
 from .policy import LABELS, PLACEHOLDER, as_read, filter_spans, handle_of, is_weak, name_forms, spaced, standalone_tags
 from .spans import Span, merge
-
-STATE = DATA / "cli-anonymizer"
 
 
 def detector_version():
@@ -48,7 +46,7 @@ def load_key(folder: Path) -> bytes:
             os.unlink(part)
     key = path.read_bytes()
     if len(key) != 32:
-        raise SystemExit(f"[anon] {path} is damaged; restore the original key to read saved choices")
+        raise SystemExit(f"[zytto] {path} is damaged; restore the original key to read saved choices")
     return key
 
 
@@ -218,7 +216,7 @@ class Engine:
         return self.by_value[value]
 
     def hide_always(self, values: dict[str, str]) -> None:
-        """Values the user picked in `anon scan`: hidden from the first request, whatever the models say."""
+        """Values the user picked in `zytto scan`: hidden from the first request, whatever the models say."""
         values = expanded_choices(values)
         for word, label in list(values.items()):
             for form in ("NFKC", "NFD"):

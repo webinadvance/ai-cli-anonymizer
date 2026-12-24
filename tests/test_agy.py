@@ -3,8 +3,8 @@ import json
 import os
 import unittest
 
-from anonymizer.agy import scan, restore, command, Blocked
-from anonymizer.engine import Engine
+from zytto.agy import scan, restore, command, Blocked
+from zytto.engine import Engine
 from tests.test_files import PDFS
 
 
@@ -69,7 +69,7 @@ class AgyTests(unittest.TestCase):
     def test_log_folder_recreated(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
-        from anonymizer.agy import AgyProxy
+        from zytto.agy import AgyProxy
         with TemporaryDirectory() as root:
             folder = Path(root) / "session"
             folder.mkdir()

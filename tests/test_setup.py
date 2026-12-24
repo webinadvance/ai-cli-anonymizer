@@ -1,4 +1,4 @@
-"""The questions of anon setup and the programs it installs. Nothing is installed here."""
+"""The questions of zytto setup and the programs it installs. Nothing is installed here."""
 import hashlib
 import io
 import tempfile
@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from anonymizer import setup
+from zytto import setup
 
 
 class Terminal(io.StringIO):
@@ -31,6 +31,24 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(setup.main(args), 0)
         return ran, out.getvalue()
 
+    def test_data_of_the_old_name_is_kept(self):
+        import zytto
+        from zytto import scan
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d)
+            models, state = data / "zytto/models", data / "zytto/state"
+            (data / "ai-cli-anonymizer/models/rizzo").mkdir(parents=True)
+            (data / "cli-anonymizer").mkdir()
+            scan.save({"hide": {"Marco Quaglierini": "PERSON"}, "skip": [], "files": []}, data / "cli-anonymizer/known.json")
+            with patch.multiple(zytto, DATA=data, MODELS=models, STATE=state):
+                zytto.adopt_old_data()
+                self.assertTrue((models / "rizzo").is_dir())
+                self.assertEqual(scan.load(state / "known.json")["hide"], {"Marco Quaglierini": "PERSON"})
+                self.assertFalse((data / "cli-anonymizer").exists())
+                (data / "cli-anonymizer").mkdir()  # a second time, nothing is overwritten
+                zytto.adopt_old_data()
+                self.assertEqual(scan.load(state / "known.json")["hide"], {"Marco Quaglierini": "PERSON"})
+
     def test_flag_installs_documents(self):
         there = ("apt-get", "less", "xterm")
         self.assertEqual(self.programs(["--documents"], there=there)[0], ["sudo apt-get update", "sudo apt-get install -y poppler-utils tesseract-ocr"])
@@ -45,7 +63,7 @@ class SetupTests(unittest.TestCase):
         for typed in ("\n", "n\n", ""):
             ran, out = self.programs([], typed, there=there)
             self.assertEqual(ran, [])
-            self.assertIn("anon setup --documents", out)
+            self.assertIn("zytto setup --documents", out)
         self.assertEqual(self.programs(["--no-documents"], "y\n", there=there)[0], [])
         self.assertIn("sudo apt-get install -y xterm less", self.programs([], "\nn\n")[0])
 

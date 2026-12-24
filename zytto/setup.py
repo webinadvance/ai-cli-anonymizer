@@ -1,4 +1,4 @@
-"""anon setup: check the needed programs, then download what is missing and verify every model file."""
+"""zytto setup: check the needed programs, then download what is missing and verify every model file."""
 import hashlib
 import os
 import platform
@@ -80,10 +80,10 @@ def install(target, digest, download):
             time.sleep(wait)
     else:
         raise SystemExit(f"Cannot download {target.name} ({type(error).__name__}). Check the connection and free disk space, "
-                         "then run anon setup again. Finished files are kept.") from None
+                         "then run zytto setup again. Finished files are kept.") from None
     if not valid(part, digest):
         shutil.rmtree(tmp)
-        raise SystemExit(f"Unexpected data for {target.name}. Run anon setup again.")
+        raise SystemExit(f"Unexpected data for {target.name}. Run zytto setup again.")
     part.replace(target)
     shutil.rmtree(tmp)
 
@@ -143,13 +143,13 @@ def add_programs(documents):
     if documents:
         run_all(commands(True), "Poppler and Tesseract")
     else:
-        print("PDFs and images are off. To add them later: anon setup --documents")
+        print("PDFs and images are off. To add them later: zytto setup --documents")
 
 
 def run_all(todo, what):
     if not todo:
         need = "This needs Homebrew: https://brew.sh" if MACOS else "This needs winget, which comes with App Installer in the Microsoft Store." if WINDOWS else "No known package manager here."
-        print(f"{need} You can also install {what} yourself. Then run anon setup again.")
+        print(f"{need} You can also install {what} yourself. Then run zytto setup again.")
     for command in todo:
         print("+", *command, flush=True)
         try:
@@ -157,7 +157,7 @@ def run_all(todo, what):
         except OSError as e:
             failed = type(e).__name__
         if failed and failed not in ALREADY_THERE:
-            print(f"This did not work ({failed}). Everything else still does. Install {what} yourself, or try again with anon setup --documents.")
+            print(f"This did not work ({failed}). Everything else still does. Install {what} yourself, or try again with zytto setup --documents.")
             return
     if todo and WINDOWS:
         print("They work in new terminals.")
@@ -199,7 +199,7 @@ def download_models(ocr_only=False):
 
 def main(args):
     if len(args) > 1 or not set(args) <= {"--documents", "--no-documents", "--ocr-only"}:
-        raise SystemExit("Usage: anon setup [--documents | --no-documents]")
+        raise SystemExit("Usage: zytto setup [--documents | --no-documents]")
     if (platform.system(), platform.machine()) not in FZF:
         raise SystemExit(f"{platform.system()} on {platform.machine()} is not supported")
     ocr_only = args == ["--ocr-only"]
@@ -209,8 +209,8 @@ def main(args):
     try:
         download_models(ocr_only)
     except KeyboardInterrupt:
-        raise SystemExit("\nInterrupted. Run anon setup again to continue. Finished files are kept.") from None
+        raise SystemExit("\nInterrupted. Run zytto setup again to continue. Finished files are kept.") from None
     if not (shutil.which("claude") or shutil.which("agy")):
         print("Install Claude Code or agy and sign in before you start a session.")
-    print("Ready. Start with: anon claude" if shutil.which("claude") or not shutil.which("agy") else "Ready. Start with: anon agy")
+    print("Ready. Start with: zytto claude" if shutil.which("claude") or not shutil.which("agy") else "Ready. Start with: zytto agy")
     return 0

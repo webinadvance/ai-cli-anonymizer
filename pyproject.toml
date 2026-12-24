@@ -1,5 +1,5 @@
 [project]
-name = "ai-cli-anonymizer"
+name = "zytto"
 version = "0.3.0b3"
 description = "Masks private data on your computer before Claude Code or Antigravity CLI sends it to the AI, on Linux, macOS and Windows"
 readme = "README.md"
@@ -23,17 +23,17 @@ dependencies = [
 ]
 
 [project.scripts]
-anon = "anonymizer.cli:run"
+zytto = "zytto.cli:run"
 
 [project.urls]
-Homepage = "https://github.com/webinadvance/ai-cli-anonymizer"
+Homepage = "https://github.com/webinadvance/zytto"
 
 [build-system]
 requires = ["uv_build>=0.14,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "anonymizer"
+module-name = "zytto"
 module-root = ""
 
 [tool.uv.sources]

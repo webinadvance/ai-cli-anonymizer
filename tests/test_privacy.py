@@ -1,8 +1,8 @@
-from anonymizer import rules
+from zytto import rules
 import unittest
-from anonymizer import agy, claude_api, privacy
-from anonymizer.engine import Engine
-from anonymizer.spans import Span
+from zytto import agy, claude_api, privacy
+from zytto.engine import Engine
+from zytto.spans import Span
 
 
 class PrivacyTests(unittest.TestCase):
@@ -74,7 +74,7 @@ class PrivacyTests(unittest.TestCase):
         privacy.verify({"tools": [{"input_schema": {"properties": {"x": {"type": ["string", "null"]}}}}]}, self.engine)
 
     def test_verify_and_replay_edge_cases(self):
-        from anonymizer import rules
+        from zytto import rules
         # 1. Model-generated email in text & tool_use must be scanned on replay, not trip verify()
         m = claude_api.restore_message({"content": [
             {"type": "text", "text": "write to someone@example.org"},
@@ -145,7 +145,7 @@ class PrivacyTests(unittest.TestCase):
 
     def test_council_round2_regressions(self):
         import re
-        from anonymizer import shell
+        from zytto import shell
         # 1. trie_regex must match shorter prefix when longer word adds exactly 2 chars
         rx = re.compile(privacy.trie_regex(["rossi", "rossini", "ab1234", "ab123456"]))
         for w in ("rossi", "rossini", "ab1234", "ab123456"):
@@ -172,7 +172,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertNotIn("none", eng2.secrets)
 
     def test_agy_request_id_timestamp_not_flagged_as_card(self):
-        from anonymizer import rules
+        from zytto import rules
         ts = next(x for x in range(1797959408000, 1797959408020) if rules.luhn(str(x)))
         req = {
             "requestId": f"agent/27f87446-1cea-415c-b87e-073b15605112/{ts}/bc53bf36-bef2-47d5-bfc7-6a6ad3dfc4f0/1",

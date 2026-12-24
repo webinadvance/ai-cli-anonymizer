@@ -4,18 +4,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from anonymizer import agy, rules, scan, watch
-from anonymizer.claude_api import anonymize_request
-from anonymizer.engine import Engine
+from zytto import agy, rules, scan, watch
+from zytto.claude_api import anonymize_request
+from zytto.engine import Engine
 from bench import corpus
 
 
 class RegressionTests(unittest.TestCase):
     def test_sure_doubtful_or_ignored(self):
-        from anonymizer.detectors import judge
-        from anonymizer.policy import filter_spans
-        from anonymizer.scan import candidates
-        from anonymizer.spans import Span
+        from zytto.detectors import judge
+        from zytto.policy import filter_spans
+        from zytto.scan import candidates
+        from zytto.spans import Span
 
         def verdict(value, label, score):
             text = f"with {value} today"
@@ -40,7 +40,7 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual({c["value"]: c["sure"] for c in shown}, {"Samsung": False, "347 555 01829": False})
 
     def test_pins(self):
-        from anonymizer import rules
+        from zytto import rules
         for text in ("**PIN:** 2234", "The pin for the audit records is 1988.", "Enter your PIN, which is 745192.", "The PUK code is **768312**.",
                      'AcctPin="162322"', "account\\_pin: 493495", "the monitoring pin will be 4842.", "il PIN della carta è 4821", '{"pin": "8812"}'):
             with self.subTest(text):
@@ -50,15 +50,15 @@ class RegressionTests(unittest.TestCase):
                 self.assertEqual(rules.detect(text), [])
 
     def test_product_names_found_in_part(self):
-        from anonymizer.policy import filter_spans
-        from anonymizer.spans import Span
+        from zytto.policy import filter_spans
+        from zytto.spans import Span
         text = "You are Antigravity, and Gravity Rossi is a person"
         found = [Span(12, 19, "FULLNAME", "rizzo", .5), Span(25, 38, "FULLNAME", "rizzo", .9)]
         self.assertEqual([text[s.start:s.end] for s in filter_spans(text, [], found)], ["Gravity Rossi"])
 
     def test_temporary_folders_are_not_passwords(self):
-        from anonymizer.policy import filter_spans
-        from anonymizer.spans import Span
+        from zytto.policy import filter_spans
+        from zytto.spans import Span
         apple = "609dj45d7gl546wl1mn7dsbh0000gn"
 
         def kept(text, value):
@@ -75,7 +75,7 @@ class RegressionTests(unittest.TestCase):
                 self.assertTrue(kept(text, value))
 
     def test_cadastral_data(self):
-        from anonymizer import rules
+        from zytto import rules
         for text in ("foglio 12, particella 345, subalterno 7", "Fg. 112 Part. 20457 Sub. 12", "foglio 5 mappale 88 sub 3", "foglio n. 9, p.lla n. 1201", "fg 3, mapp. 44/2", "particella 345 sub. 7"):
             with self.subTest(text):
                 found = rules.detect(f"Catasto di Lucca, {text}, rendita 300")

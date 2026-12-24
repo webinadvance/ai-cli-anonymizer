@@ -19,7 +19,7 @@ COMMON = set("""admin administrator root user username users test guest ubuntu d
 claude claude-code anthropic openai codex agy antigravity github gitlab google microsoft amazon apple linux docker python node npm
 opus sonnet haiku localhost example none null true false password secret token assistant human system
 agent subagent client customer developer engineer owner reviewer author cliente utente sviluppatore""".split())
-COMMON |= {"claude code", "visual studio code", "github actions", "john doe", "jane doe", "google deepmind", "deepmind", "gemini", "nano banana", "antigravity cli"}
+COMMON |= {"claude code", "visual studio code", "github actions", "john doe", "jane doe", "google deepmind", "deepmind", "gemini", "nano banana", "antigravity cli", "zytto"}
 
 
 def standalone_tags(text: str, known) -> list[tuple[int, int]]:

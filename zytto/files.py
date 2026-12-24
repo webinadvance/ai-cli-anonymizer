@@ -76,7 +76,7 @@ def _large_images(path: str) -> dict[int, int]:
 
 
 def pdf_text(data: bytes, *, require_complete=False) -> str:
-    with tempfile.TemporaryDirectory(prefix="anon-", dir=MEMORY) as d:
+    with tempfile.TemporaryDirectory(prefix="zytto-", dir=MEMORY) as d:
         path = f"{d}/in.pdf"
         Path(path).write_bytes(data)
         info = _run("pdfinfo", path).decode("utf-8", "replace")

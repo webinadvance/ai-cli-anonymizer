@@ -3,9 +3,9 @@ import re
 import unittest
 from pathlib import Path
 
-from anonymizer import WINDOWS, agy, claude_api, shared
-from anonymizer.engine import Engine
-from anonymizer.spans import Span
+from zytto import WINDOWS, agy, claude_api, shared
+from zytto.engine import Engine
+from zytto.spans import Span
 from bench import corpus
 
 SHELL = "PowerShell" if WINDOWS else "Bash"  # what agy uses there
@@ -96,7 +96,7 @@ class ConnectorTests(unittest.TestCase):
                                  [*agy._restore_call(engine, agy_tool, put(agy_args)).values()])
 
     def test_the_numbers_of_the_cli_are_not_card_numbers(self):
-        from anonymizer import rules
+        from zytto import rules
         card = "4000000000000000006"  # 19 digits, valid by chance
         self.assertTrue(rules.detect(card))
         ids = {"cascade_id": "2c15ce02-65d5-4f34-873c-37edee052b67", "request_id": "55ee71ee-97c7-4b8f-a4dd-4e5c695f2226-0"}

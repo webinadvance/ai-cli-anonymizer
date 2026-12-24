@@ -11,9 +11,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from anonymizer import rules
-from anonymizer.policy import filter_spans
-from anonymizer.spans import Span, mask, merge
+from zytto import rules
+from zytto.policy import filter_spans
+from zytto.spans import Span, mask, merge
 
 from . import corpus
 
@@ -110,7 +110,7 @@ def main() -> None:
     ap.add_argument("--extended", action="store_true", help="include generated regression cases")
     args = ap.parse_args()
 
-    from anonymizer.detectors import Gliner, Rizzo
+    from zytto.detectors import Gliner, Rizzo
     RESULTS.mkdir(exist_ok=True)
     docs = corpus.extended() if args.extended else corpus.load()
     print("Loading Rizzo and GLiNER...", flush=True)

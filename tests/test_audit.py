@@ -2,10 +2,10 @@
 import json, os, re, shlex, tempfile, unittest
 from unittest import mock
 
-from anonymizer import agy, files, policy, privacy, rules
-from anonymizer.claude_api import Blocked, StreamRestorer, anonymize_request, restore_input
-from anonymizer.engine import Engine
-from anonymizer.spans import Span
+from zytto import agy, files, policy, privacy, rules
+from zytto.claude_api import Blocked, StreamRestorer, anonymize_request, restore_input
+from zytto.engine import Engine
+from zytto.spans import Span
 
 
 def result(text):

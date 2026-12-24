@@ -4,13 +4,13 @@ from dataclasses import replace
 from statistics import median
 from time import perf_counter
 
-from anonymizer import agy
-from anonymizer.claude_api import anonymize_request
-from anonymizer.detectors import Rizzo, Gliner
-from anonymizer.engine import Engine
-from anonymizer.privacy import path_stems
-from anonymizer.policy import PLACEHOLDER
-from anonymizer.spans import Span
+from zytto import agy
+from zytto.claude_api import anonymize_request
+from zytto.detectors import Rizzo, Gliner
+from zytto.engine import Engine
+from zytto.privacy import path_stems
+from zytto.policy import PLACEHOLDER
+from zytto.spans import Span
 from bench import corpus, run
 
 

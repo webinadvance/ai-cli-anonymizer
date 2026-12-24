@@ -29,7 +29,7 @@ jobs:
       - uses: ./.github/actions/documents
       - run: npm install --global @anthropic-ai/claude-code@2.1.357
       - run: uv sync --locked --python 3.12
-      - run: uv run --no-sync anon setup
+      - run: uv run --no-sync zytto setup
       - name: Antigravity CLI, Linux and macOS
         if: runner.os != 'Windows'
         run: |
@@ -74,7 +74,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/build" || python -m venv "$RUNNER_TEMP/build"
           "$RUNNER_TEMP"/build/*/python -m pip wheel -q --no-deps --ignore-requires-python -w dist .
-          echo "ANON_PACKAGE=$(ls dist/*.whl)" >> "$GITHUB_ENV"
+          echo "ZYTTO_PACKAGE=$(ls dist/*.whl)" >> "$GITHUB_ENV"
       - if: runner.os != 'Windows'
         run: cat install.sh | sh -s -- --documents
       - if: runner.os == 'Windows'
@@ -84,11 +84,11 @@ jobs:
       - if: runner.os != 'Windows'
         run: |
           export PATH="$PATH:$HOME/.local/bin"
-          pdfinfo -v && tesseract --version && anon setup | tee out && ! grep -E "PDF|did not" out && anon --help
+          pdfinfo -v && tesseract --version && zytto setup | tee out && ! grep -E "PDF|did not" out && zytto --help
       - if: runner.os == 'Windows'
         shell: powershell
         run: |
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-          anon setup | Tee-Object out.txt
+          zytto setup | Tee-Object out.txt
           if ($LASTEXITCODE -or ($env:RUNNER_ARCH -ne 'ARM64' -and (Select-String -Quiet 'PDF|did not' out.txt))) { throw 'documents are missing' }
-          anon --help
+          zytto --help

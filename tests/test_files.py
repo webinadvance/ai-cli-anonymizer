@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from anonymizer import files
+from zytto import files
 
 PDFS = Path(__file__).parent.parent / "bench" / "pdf"
 

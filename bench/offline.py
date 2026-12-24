@@ -18,15 +18,15 @@ from pathlib import Path
 
 from aiohttp import web
 
-from anonymizer import MODELS, WINDOWS
-from anonymizer.policy import COMMON
+from zytto import MODELS, WINDOWS
+from zytto.policy import COMMON
 from bench.e2e import HERE, NOTE
 
 NAME = "Elena Bertolazzi"
 PRIVATE = ["Bertolazzi", "0182", "Glicini", "Zanotti", "47120936", "Quaglierini", *({Path.home().name} - COMMON)]
 SHELLS = {"Bash": "printf %s '{0}' > '{1}/Bash.txt'", "PowerShell": "[IO.File]::WriteAllText('{1}/PowerShell.txt', '{0}')"}
 LAUNCH = """import sys
-from anonymizer import agy, cli, proxy
+from zytto import agy, cli, proxy
 url = sys.argv.pop(1)
 proxy.Proxy.__init__.__defaults__ = (url, *proxy.Proxy.__init__.__defaults__[1:])
 agy.UPSTREAM = agy.AgyProxy.gemini = url
@@ -202,7 +202,7 @@ def main():
         folder = (top if client == "claude" else home) / "project"
         state.mkdir()
         folder.mkdir(parents=True)
-        models = state / "ai-cli-anonymizer/models"
+        models = state / "zytto/models"
         models.parent.mkdir()
         if WINDOWS:
             import _winapi
@@ -222,7 +222,7 @@ def main():
             if WINDOWS:
                 models.rmdir()  # the junction only
         written = {f.stem: f.read_text(encoding="utf-8-sig") for f in folder.glob("*.txt") if f.stem in SHELLS}
-        log = state / "cli-anonymizer" / ("sessions.log" if client == "claude" else "agy.log")
+        log = state / "zytto/state" / ("sessions.log" if client == "claude" else "agy.log")
         refused = [line for line in log.read_text(encoding="utf-8").splitlines() if "blocked" in line or "failed" in line] if log.exists() else []
     finally:
         shutil.rmtree(top, ignore_errors=True)

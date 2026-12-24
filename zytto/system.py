@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import MACOS, WINDOWS
 
-TERMINALS = [["kitty", "--title", "Anonymizer", "-o", "confirm_os_window_close=0"], ["alacritty", "--title", "Anonymizer", "-e"], ["foot"], ["xterm", "-e"]]
+TERMINALS = [["kitty", "--title", "Zytto", "-o", "confirm_os_window_close=0"], ["alacritty", "--title", "Zytto", "-e"], ["foot"], ["xterm", "-e"]]
 MEMORY = "/dev/shm" if os.path.isdir("/dev/shm") else None  # elsewhere the private temporary folder of the user
 
 
@@ -129,7 +129,7 @@ def run_in_window(command: list[str], env: dict[str, str], folder: Path) -> str:
 
 def _terminal_app(command: list[str], env: dict[str, str], folder: Path, patience: float = 60) -> str:
     """Terminal passes on neither the environment nor the end of a command, so both go through files."""
-    script, started = folder / "Anonymizer.command", folder / "pid"
+    script, started = folder / "Zytto.command", folder / "pid"
     wanted = {k: v for k, v in env.items() if k in ("PATH", "HOME", "XDG_DATA_HOME", "TMPDIR") or k == "LANG" or k.startswith("LC_")}
     script.write_text("#!/bin/sh\nclear\n"
                       f"echo $$ > {shlex.quote(str(started))}.part && mv {shlex.quote(str(started))}.part {shlex.quote(str(started))}\n"

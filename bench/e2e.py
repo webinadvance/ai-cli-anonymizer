@@ -5,7 +5,7 @@
 import json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
-from anonymizer import MODELS
+from zytto import MODELS
 
 HERE = pathlib.Path(__file__).parent
 REAL = ["Bertolazzi", "Zanotti", "Quaglierini", "postaprova", "esempio-legno", "0182", "ZNTMRC", "Glicini", "Vr7xKq92mLp",
@@ -85,12 +85,12 @@ def run(name):
         for f in (HERE / "pdf").iterdir():
             shutil.copy(f, d)
         shutil.copy(d / "form.pdf", d / "CV_Elena_Bertolazzi_EN.pdf")
-        models = pathlib.Path(state, "ai-cli-anonymizer/models")
+        models = pathlib.Path(state, "zytto/models")
         models.parent.mkdir()
         models.symlink_to(MODELS)
         t = time.time()
         def claude(prompt, *more):
-            return subprocess.run([str(pathlib.Path(sys.executable).with_name("anon")), "claude", "--no-review", "--anon-log", "--model", "opus" if name == "thinking" else "haiku", "--strict-mcp-config",
+            return subprocess.run([str(pathlib.Path(sys.executable).with_name("zytto")), "claude", "--no-review", "--zytto-log", "--model", "opus" if name == "thinking" else "haiku", "--strict-mcp-config",
                                    "--allowedTools=Read,Edit,Write,Agent,Bash(grep *),Bash(cat *)", "--output-format", "json", *more, "-p", prompt],
                                   cwd=d, env={**os.environ, "XDG_DATA_HOME":state}, capture_output=True, text=True, timeout=400, stdin=subprocess.DEVNULL)
         try:

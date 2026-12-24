@@ -6,63 +6,65 @@ Local pseudonymization for Claude Code and agy on Linux, macOS and Windows. A lo
 
 ## Install
 
-Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM, with an authenticated Claude Code or agy CLI. The [README](README.md#install) has one install command for each system. It installs [uv](https://docs.astral.sh/uv/) if needed, then the program, then runs `anon setup`.
+Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM, with an authenticated Claude Code or agy CLI. The [README](README.md#install) has one install command for each system. It installs [uv](https://docs.astral.sh/uv/) if needed, then the program, then runs `zytto setup`.
 
 Interactive review opens a window, so it needs a graphical session and does not work over SSH. Linux needs one of Kitty, Alacritty, foot or xterm, and less for the preview. macOS opens Terminal. Windows opens a console window. Inside WSL, follow the Linux steps.
 
 To install without questions, add the answer, `--documents` or `--no-documents`:
 
 ```sh
-curl -LsSf https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/install.sh | sh -s -- --documents
+curl -LsSf https://raw.githubusercontent.com/webinadvance/zytto/main/install.sh | sh -s -- --documents
 ```
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/install.ps1))) -Documents"
+powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/webinadvance/zytto/main/install.ps1))) -Documents"
 ```
 
-Or install it yourself, with uv or with pip and Python 3.12, then run `anon setup`:
+Or install it yourself, with uv or with pip and Python 3.12, then run `zytto setup`:
 
 ```sh
-uv tool install ai-cli-anonymizer --python 3.12 --torch-backend cpu
-pip install ai-cli-anonymizer --extra-index-url https://download.pytorch.org/whl/cpu
+uv tool install zytto --python 3.12 --torch-backend cpu
+pip install zytto --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 
-`anon setup` asks whether to add PDFs and images, which installs Poppler and Tesseract with the package manager of your system. `--documents` and `--no-documents` answer in advance. It then downloads about 1.9 GB of models, OCR data and a pinned copy of fzf, and verifies their checksums. It can be repeated. Only the Linux package manager needs sudo. Detection runs on CPU, so `--torch-backend cpu` leaves out several GB of NVIDIA libraries on Linux. If `anon` is not found, run `uv tool update-shell` and open a new terminal.
+`zytto setup` asks whether to add PDFs and images, which installs Poppler and Tesseract with the package manager of your system. `--documents` and `--no-documents` answer in advance. It then downloads about 1.9 GB of models, OCR data and a pinned copy of fzf, and verifies their checksums. It can be repeated. Only the Linux package manager needs sudo. Detection runs on CPU, so `--torch-backend cpu` leaves out several GB of NVIDIA libraries on Linux. If `zytto` is not found, run `uv tool update-shell` and open a new terminal.
 
 | Task | Command |
 |---|---|
 | Update | Run the install command again |
-| Install the latest code instead | `uv tool install git+https://github.com/webinadvance/ai-cli-anonymizer`, needs Git |
-| Uninstall | `uv tool uninstall ai-cli-anonymizer` |
-| Delete the models | Delete the folder `ai-cli-anonymizer` in the data folder |
-| Delete saved choices and logs | Delete the folder `cli-anonymizer` in the data folder |
+| Install the latest code instead | `uv tool install git+https://github.com/webinadvance/zytto`, needs Git |
+| Uninstall | `uv tool uninstall zytto` |
+| Delete the models | Delete the folder `zytto/models` in the data folder |
+| Delete saved choices and logs | Delete the folder `zytto/state` in the data folder |
 
 The data folder is `~/.local/share` on Linux and macOS and `%LOCALAPPDATA%` on Windows. `XDG_DATA_HOME` overrides it.
 
 Close running sessions before you update.
 
+Up to 0.3.0b2 this program was called `ai-cli-anonymizer` and its command was `anon`. The install command removes the old version and keeps its models and saved choices. Options that began with `--anon-` now begin with `--zytto-`.
+
 ## Try it
 
 ```sh
-anon claude
-anon agy
-anon claude --anon-strict --anon-preview
-anon scan ./documents
-anon forget
+zytto claude
+zytto agy
+zytto claude --zytto-strict --zytto-preview
+zytto scan ./documents
+zytto forget
 ```
 
 - The launcher always applies automatic masking. A window shows doubtful values before they are sent. Add `--no-review` to skip it. Space toggles a value, Alt-Space enters a space, Ctrl-Y adds typed text, Enter saves, and Esc cancels. Unticked values are remembered. Automatic rules still apply.
-- `--anon-strict` adds date, partial name and location masking with review. `--anon-preview` opens the final JSON for each model request, including token counts. Press q to exit the pager, then type SEND to approve.
-- `--anon-scan=FOLDER` reviews files before starting. Use `anon scan --all FOLDER` to revisit decisions. The scanner handles text, simple Office documents, text email, images and PDFs. Check skipped files separately. OCR and text extraction can omit content.
-- `anon forget` removes one exact choice. `anon forget --all` resets decisions. Both reset scan history. Restart active sessions to reload choices.
-- Claude's `--anon-images` sends unchecked originals. It cannot be combined with strict mode or desktop typing.
+- `--zytto-strict` adds date, partial name and location masking with review. `--zytto-preview` opens the final JSON for each model request, including token counts. Press q to exit the pager, then type SEND to approve.
+- `--zytto-scan=FOLDER` reviews files before starting. Use `zytto scan --all FOLDER` to revisit decisions. The scanner handles text, simple Office documents, text email, images and PDFs. Check skipped files separately. OCR and text extraction can omit content.
+- `zytto forget` removes one exact choice. `zytto forget --all` resets decisions. Both reset scan history. Restart active sessions to reload choices.
+- Claude's `--zytto-images` sends unchecked originals. It cannot be combined with strict mode or desktop typing.
 
 ## What changes in a session
 
 The interface, login, commands and most options stay the same. Features that would send data around the proxy are off:
 
 - Claude: claude.ai connectors, Claude in Chrome, cloud and remote sessions, cloud reviews, remote agents (they run locally instead), background sessions, tools that upload files or start remote work, and `--settings`.
-- agy: the shared server, the web hub, remote sessions and agents, Remote Control and direct network access. Telemetry and updates are blocked too. Run `agy login` and `agy update` without `anon`.
+- agy: the shared server, the web hub, remote sessions and agents, Remote Control and direct network access. Telemetry and updates are blocked too. Run `agy login` and `agy update` without `zytto`.
 - agy works with a Google account or a [Gemini API key](https://antigravity.google/docs/cli/install). Google Cloud credentials (ADC) and custom gateways are refused.
 - Both: starting another cloud assistant from inside the session. Claude blocks the common ones. agy is only told not to.
 
@@ -70,7 +72,7 @@ Placeholders can still appear in Claude's visible thinking, in commands that wou
 
 ## Inspect requests
 
-Run `anon watch` in one terminal and `anon claude --anon-log` or `anon agy --anon-log` in another. The watcher shows complete logged model JSON, including repeated history. Green marks known placeholders, red marks secrets, purple marks examples or unknown tags and cyan marks attachment notices. Outgoing means attempted. HTTP status indicates a response. Headers, query strings, account bodies and traffic outside the proxy are excluded. Reply previews are partial.
+Run `zytto watch` in one terminal and `zytto claude --zytto-log` or `zytto agy --zytto-log` in another. The watcher shows complete logged model JSON, including repeated history. Green marks known placeholders, red marks secrets, purple marks examples or unknown tags and cyan marks attachment notices. Outgoing means attempted. HTTP status indicates a response. Headers, query strings, account bodies and traffic outside the proxy are excluded. Reply previews are partial.
 
 The newest session is replayed by default. Use `--history` for all sessions. **Watch --clear deletes logs across sessions**, including active ones. Request and reply logs are plaintext. Avoid logging sensitive sessions.
 
@@ -84,7 +86,7 @@ On Windows the PowerShell tool is checked like Bash. If a command is too intrica
 
 Shell commands receive real non-secret values unless they look like network use. That check knows common tools only, so read commands before you approve them.
 
-State lives in `cli-anonymizer` in the data folder. Models live beside it in `ai-cli-anonymizer/models`. The SQLite cache stores keyed hashes and span metadata. Saved choices are encrypted on write. Anyone with both `known.json` and the adjacent `key` can read them. Keep both when moving an installation.
+State lives in `zytto/state` in the data folder. Models live beside it in `zytto/models`. The SQLite cache stores keyed hashes and span metadata. Saved choices are encrypted on write. Anyone with both `known.json` and the adjacent `key` can read them. Keep both when moving an installation.
 
 ## How much it catches
 
@@ -108,12 +110,12 @@ The documents are the first 100 with private data, after a fixed shuffle, from t
 
 ## Optional integrations
 
-- `--anon-type` enables restoration of non-secret values for supported computer-use typing calls on Hyprland. A matching open window enables typing automatically without a separate confirmation.
-- `--anon-gmail` requires a separately installed, authorized Gmail MCP server. This repository includes no account configuration or Gmail credentials. Claude expects `~/.local/bin/gmail-readonly-mcp`. Read tools are allowed, send and trash request approval, and marking as read is denied. Gmail receives real search terms and message IDs. Tool results pass through masking.
+- `--zytto-type` enables restoration of non-secret values for supported computer-use typing calls on Hyprland. A matching open window enables typing automatically without a separate confirmation.
+- `--zytto-gmail` requires a separately installed, authorized Gmail MCP server. This repository includes no account configuration or Gmail credentials. Claude expects `~/.local/bin/gmail-readonly-mcp`. Read tools are allowed, send and trash request approval, and marking as read is denied. Gmail receives real search terms and message IDs. Tool results pass through masking.
 - For agy, the optional adapter expects an installation at `~/.local/share/gmail-readonly-mcp` with its own Python environment and server.py exporting the four read tools listed in gmail_agy.py. Register it once. The server entry persists. It exposes no tools without the opt-in environment flag.
 
 ```sh
-agy mcp add gmail-local -- "$HOME/.local/share/gmail-readonly-mcp/.venv/bin/python" -I "$(uv tool dir)/ai-cli-anonymizer/lib/python3.12/site-packages/anonymizer/gmail_agy.py"
+agy mcp add gmail-local -- "$HOME/.local/share/gmail-readonly-mcp/.venv/bin/python" -I "$(uv tool dir)/zytto/lib/python3.12/site-packages/zytto/gmail_agy.py"
 ```
 
 ## Develop and verify
@@ -121,17 +123,17 @@ agy mcp add gmail-local -- "$HOME/.local/share/gmail-readonly-mcp/.venv/bin/pyth
 Everything but the message format is shared: `engine.py`, `rules.py`, `policy.py`, `privacy.py`, `scan.py` and `shared.py` serve both clients. `claude_api.py` and `agy.py` only say which fields hold text and how replies stream. `tests/test_connectors.py` fails if the two ever mask, ask or restore differently.
 
 ```sh
-git clone https://github.com/webinadvance/ai-cli-anonymizer.git
-cd ai-cli-anonymizer
+git clone https://github.com/webinadvance/zytto.git
+cd zytto
 uv sync --locked --python 3.12
-uv run anon setup
+uv run zytto setup
 uv run python -m unittest discover
 uv run python -m bench.requests
 uv run python -m bench.run --extended
 uv run python -m bench.offline
 ```
 
-`bench.offline` runs the installed Claude Code (`claude`) or Antigravity CLI (`agy`, `agy-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ANON_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models and `bench.offline` for releases and on request.
+`bench.offline` runs the installed Claude Code (`claude`) or Antigravity CLI (`agy`, `agy-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ZYTTO_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models and `bench.offline` for releases and on request.
 
 The request benchmark checks both adapters locally. It covers 27 original cases and 200 template variations. It checks full reconstruction and reports extra masking, including a known Italian nickname false positive. This is a regression suite, not an estimate of real-world accuracy. CI downloads OCR data only. The optional `bench.e2e` harness runs live Claude sessions and may incur costs.
 

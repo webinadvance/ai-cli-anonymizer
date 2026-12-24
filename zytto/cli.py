@@ -1,21 +1,21 @@
-"""anon agy [--no-review] [--anon-strict] [--anon-scan[=FOLDER]] [--anon-log] [agy arguments]
-anon claude [--no-review] [--anon-strict] [--anon-scan[=FOLDER]] [--anon-images] [--anon-log] [claude arguments]
+"""zytto agy [--no-review] [--zytto-strict] [--zytto-scan[=FOLDER]] [--zytto-log] [agy arguments]
+zytto claude [--no-review] [--zytto-strict] [--zytto-scan[=FOLDER]] [--zytto-images] [--zytto-log] [claude arguments]
 
 Runs one CLI session through the local anonymizer. Doubtful values are shown to you before they are sent.
-  --no-review    mask automatically and never ask
-  --anon-strict  also mask dates, locations, institutions and partial names in prompts and documents
-  --anon-scan    first check the documents in the folder (default: this one) and pick the values to hide
-  --anon-images  send images and PDFs as they are, unchecked (normally only their anonymized text is sent)
-  --anon-log     keep a copy of every request with conversation content as sent, to see what the provider gets
-  --anon-gmail   enable a configured local Gmail MCP server
-  --anon-type    restore non-secret values for typing in matching Hyprland windows (Linux)
-  --anon-preview  approve the final JSON of each model request in a local window
+  --no-review      mask automatically and never ask
+  --zytto-strict   also mask dates, locations, institutions and partial names in prompts and documents
+  --zytto-scan     first check the documents in the folder (default: this one) and pick the values to hide
+  --zytto-images   send images and PDFs as they are, unchecked (normally only their anonymized text is sent)
+  --zytto-log      keep a copy of every request with conversation content as sent, to see what the provider gets
+  --zytto-gmail    enable a configured local Gmail MCP server
+  --zytto-type     restore non-secret values for typing in matching Hyprland windows (Linux)
+  --zytto-preview  approve the final JSON of each model request in a local window
 
-anon setup [--documents | --no-documents]
-                 Download the models, or check them after an update. Asks whether to add PDFs and images.
-anon forget [--all]: remove one saved decision interactively or reset all decisions
-anon watch [--history] [--clear]  Show complete logged model bodies, including repeated content.
-anon scan [--all] [FOLDER or FILES]: only the check; the choices apply to every later session
+zytto setup [--documents | --no-documents]
+                   Download the models, or check them after an update. Asks whether to add PDFs and images.
+zytto forget [--all]: remove one saved decision interactively or reset all decisions
+zytto watch [--history] [--clear]  Show complete logged model bodies, including repeated content.
+zytto scan [--all] [FOLDER or FILES]: only the check; the choices apply to every later session
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import MODELS, WINDOWS, system
+from . import MODELS, WINDOWS, adopt_old_data, system
 from .engine import STATE, Engine, SpanCache, load_key
 
 # These upload local files or start remote work without going through the proxy.
@@ -57,12 +57,12 @@ BACKGROUND = {"--bg", "--background", "agents", "attach", "respawn"}  # they out
 
 
 def say(text: str) -> None:
-    print(f"\033[2m[anon] {text}\033[0m" if sys.stderr.isatty() else f"[anon] {text}", file=sys.stderr, flush=True)
+    print(f"\033[2m[zytto] {text}\033[0m" if sys.stderr.isatty() else f"[zytto] {text}", file=sys.stderr, flush=True)
 
 
 def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: bool = False) -> tuple[list[str], dict[str, str]]:
     if any(a == "--settings" or a.startswith("--settings=") for a in args):
-        raise SystemExit("[anon] --settings cannot be used in an anonymized session")
+        raise SystemExit("[zytto] --settings cannot be used in an anonymized session")
     # Without NO_PROXY a proxy set in the environment would get the original text before it is masked.
     env = {"ANTHROPIC_BASE_URL": url, **dict.fromkeys(("NO_PROXY", "no_proxy"), "127.0.0.1,localhost,::1"), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
     # Settings files must not be able to pick another provider either.
@@ -81,7 +81,7 @@ def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: 
 
 def load_engine() -> tuple[Engine, bytes]:
     if not all((MODELS / f).exists() for f in ("rizzo/model.onnx", "gliner/model.safetensors", "ocr/osd.traineddata", "fzf.exe" if WINDOWS else "fzf")):
-        raise SystemExit("[anon] setup is not complete. Run: anon setup")
+        raise SystemExit("[zytto] setup is not complete. Run: zytto setup")
     say("loading Rizzo and GLiNER...")
     import logging
     logging.getLogger("transformers").setLevel(logging.ERROR)
@@ -91,13 +91,12 @@ def load_engine() -> tuple[Engine, bytes]:
 
 
 def main() -> int:
-    # --anon and --anon-ask asked for the review before it was the default.
-    flags = {"--no-review", "--anon-gmail", "--anon-type", "--anon-preview", "--anon-strict", "--anon", "--anon-ask", "--anon-images", "--anon-log"}
+    flags = {"--no-review", "--zytto-gmail", "--zytto-type", "--zytto-preview", "--zytto-strict", "--zytto-images", "--zytto-log"}
     options = flags & set(sys.argv[1:])
-    to_scan = [a.partition("=")[2] or "." for a in sys.argv[1:] if a.split("=")[0] == "--anon-scan"]
-    args = [a for a in sys.argv[1:] if a not in flags and a.split("=")[0] != "--anon-scan"]
-    if unknown := [a for a in sys.argv[1:] if a.startswith("--anon") and a not in flags and a.split("=")[0] != "--anon-scan"]:
-        raise SystemExit(f"[anon] unknown option {unknown[0]}. See anon --help")
+    to_scan = [a.partition("=")[2] or "." for a in sys.argv[1:] if a.split("=")[0] == "--zytto-scan"]
+    args = [a for a in sys.argv[1:] if a not in flags and a.split("=")[0] != "--zytto-scan"]
+    if unknown := [a for a in sys.argv[1:] if a.startswith(("--zytto", "--anon")) and a not in flags and a.split("=")[0] != "--zytto-scan"]:
+        raise SystemExit(f"[zytto] unknown option {unknown[0]}. See zytto --help")
     clean_env = dict(os.environ)  # the detectors switch some libraries offline; the CLI must not inherit that
     # Otherwise Windows would start a claude.exe or tesseract.exe that lies in the project folder.
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
@@ -122,58 +121,58 @@ def main() -> int:
         engine, key = load_engine()
         return scan.main(rest, engine, key, say)
     if name not in ("claude", "agy"):
-        raise SystemExit(f"[anon] {name} is not supported yet, only claude and agy")
+        raise SystemExit(f"[zytto] {name} is not supported yet, only claude and agy")
     if remote := [a for a in rest if a.split("=")[0] in REMOTE_FLAGS]:
-        raise SystemExit(f"[anon] {remote[0]} runs outside this computer, so it cannot be anonymized")
+        raise SystemExit(f"[zytto] {remote[0]} runs outside this computer, so it cannot be anonymized")
     if name == "claude" and rest and rest[0] in REMOTE_COMMANDS:
-        raise SystemExit(f"[anon] {rest[0]} runs outside this computer, so it cannot be anonymized")
+        raise SystemExit(f"[zytto] {rest[0]} runs outside this computer, so it cannot be anonymized")
     if name == "claude" and (background := [a for i, a in enumerate(rest) if a in BACKGROUND and (a.startswith("--") or i == 0)]):
-        raise SystemExit(f"[anon] {background[0]} would go on after the anonymizer has ended. Start a normal session")
+        raise SystemExit(f"[zytto] {background[0]} would go on after the anonymizer has ended. Start a normal session")
     for where, text in system.managed_settings() if name == "claude" else ():
         if re.search(r"ANTHROPIC_|CLAUDE_CODE_USE_", text):
-            raise SystemExit(f"[anon] {where} controls the provider and would override the anonymizer")
+            raise SystemExit(f"[zytto] {where} controls the provider and would override the anonymizer")
     binary = shutil.which(name)
     if not binary:
-        raise SystemExit(f"[anon] {name} not found")
+        raise SystemExit(f"[zytto] {name} not found")
     native = Path(binary).parent / "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
     if WINDOWS and name == "claude" and native.is_file():
         binary = str(native)  # npm puts a batch file in front of it
     if WINDOWS and binary.lower().endswith((".cmd", ".bat")) and any(re.search(r'[&|<>^%!"\r\n]', a) for a in rest):
         # cmd.exe would run part of such an argument as a command.
-        raise SystemExit(f"[anon] {binary} is a batch file and cannot take these arguments safely. Install the native {name}, or type the prompt in the session")
+        raise SystemExit(f"[zytto] {binary} is a batch file and cannot take these arguments safely. Install the native {name}, or type the prompt in the session")
     if name == "claude" and (used := [v for v in OTHER_PROVIDERS if os.environ.get(v, "").lower() not in ("", "0", "false", "no")]):
-        raise SystemExit(f"[anon] {used[0]} is set: that provider would bypass the anonymizer")
+        raise SystemExit(f"[zytto] {used[0]} is set: that provider would bypass the anonymizer")
     if name == "claude" and os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/") not in ("", "https://api.anthropic.com"):
-        raise SystemExit("[anon] ANTHROPIC_BASE_URL is set: custom gateways are not supported")
+        raise SystemExit("[zytto] ANTHROPIC_BASE_URL is set: custom gateways are not supported")
 
     from . import scan
     from .proxy import Proxy
-    gmail = "--anon-gmail" in options
+    gmail = "--zytto-gmail" in options
     if gmail and name == "claude" and not os.access(GMAIL, os.X_OK):
-        raise SystemExit("[anon] install gmail-readonly-mcp in ~/.local/bin first")
-    if "--anon-type" in options and "--anon-images" in options:
-        raise SystemExit("[anon] typing requires local image conversion")
-    if "--anon-type" in options and (WINDOWS or system.MACOS):
-        raise SystemExit("[anon] --anon-type works with Hyprland on Linux only")
+        raise SystemExit("[zytto] install gmail-readonly-mcp in ~/.local/bin first")
+    if "--zytto-type" in options and "--zytto-images" in options:
+        raise SystemExit("[zytto] typing requires local image conversion")
+    if "--zytto-type" in options and (WINDOWS or system.MACOS):
+        raise SystemExit("[zytto] --zytto-type works with Hyprland on Linux only")
     review = "--no-review" not in options
-    if "--anon-strict" in options and not review:
-        raise SystemExit("[anon] strict mode needs the review, so it cannot be combined with --no-review")
-    if review or "--anon-preview" in options:
+    if "--zytto-strict" in options and not review:
+        raise SystemExit("[zytto] strict mode needs the review, so it cannot be combined with --no-review")
+    if review or "--zytto-preview" in options:
         if problem := system.window_problem():
-            raise SystemExit(f"[anon] {problem}. Use --no-review to mask automatically without questions")
-        if "--anon-preview" in options and not WINDOWS and not shutil.which("less"):
-            raise SystemExit("[anon] install less for preview")
+            raise SystemExit(f"[zytto] {problem}. Use --no-review to mask automatically without questions")
+        if "--zytto-preview" in options and not WINDOWS and not shutil.which("less"):
+            raise SystemExit("[zytto] install less for preview")
     if name == "agy":
         from . import agy
         if rest in (["--help"], ["-h"]):
             print(__doc__)
             return 0
-        if "--anon-images" in options:
-            raise SystemExit("[anon] agy always converts PDFs and images locally")
+        if "--zytto-images" in options:
+            raise SystemExit("[zytto] agy always converts PDFs and images locally")
         if other := [k for k in clean_env if k.startswith("AGY_LLM_GATEWAY_") or k in ("GEMINI_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_VERTEX_BASE_URL", "CLOUD_CODE_URL")]:
-            raise SystemExit(f"[anon] {other[0]} is set: custom gateways are not supported")
+            raise SystemExit(f"[zytto] {other[0]} is set: custom gateways are not supported")
         if clean_env.get("AGY_ADC_AUTH", "").lower() in ("1", "true"):
-            raise SystemExit("[anon] AGY_ADC_AUTH is set: Google Cloud credentials are not supported yet. Sign in with a Google account or use a Gemini API key")
+            raise SystemExit("[zytto] AGY_ADC_AUTH is set: Google Cloud credentials are not supported yet. Sign in with a Google account or use a Gemini API key")
         agy.command(binary, rest, "")
         STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
         log = STATE / "agy.log"
@@ -182,9 +181,9 @@ def main() -> int:
         say(f"diagnostics: {log}")
     engine, key = load_engine()
     engine.gmail_enabled = gmail
-    engine.strict = "--anon-strict" in options
-    if engine.strict and "--anon-images" in options:
-        raise SystemExit("[anon] strict mode cannot send unchecked attachments")
+    engine.strict = "--zytto-strict" in options
+    if engine.strict and "--zytto-images" in options:
+        raise SystemExit("[zytto] strict mode cannot send unchecked attachments")
     if engine.strict:
         say("strict privacy enabled")
     if to_scan and not scan.scan(engine, [Path(x).expanduser() for x in to_scan], key, say):
@@ -201,12 +200,12 @@ def main() -> int:
         clean_env["API_TIMEOUT_MS"] = "3600000"  # the CLI must not give up while the user is choosing
         say("you will be asked about doubtful values before they are sent")
 
-    if "--anon-type" in options:
+    if "--zytto-type" in options:
         from .approve import approver
         engine.approve = approver(clean_env)
 
     bodies = None
-    if "--anon-log" in options:
+    if "--zytto-log" in options:
         (STATE / "bodies").mkdir(mode=0o700, exist_ok=True)
         bodies = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=STATE / "bodies"))
         say(f"requests are copied to {bodies}")
@@ -214,8 +213,8 @@ def main() -> int:
         proxy = agy.AgyProxy(engine, upstream=agy.UPSTREAM, log=log, bodies=bodies)
         proxy.log(phase="starting", bodies=bodies.name if bodies else None)
     else:
-        proxy = Proxy(engine, allow_images="--anon-images" in options, log=STATE / "sessions.log", bodies=bodies)
-    if "--anon-preview" in options:
+        proxy = Proxy(engine, allow_images="--zytto-images" in options, log=STATE / "sessions.log", bodies=bodies)
+    if "--zytto-preview" in options:
         clean_env["API_TIMEOUT_MS"] = "3600000"
         proxy.preview = scan.previewer(clean_env)
     loop = asyncio.new_event_loop()
@@ -226,10 +225,10 @@ def main() -> int:
         proxy.log(failed=type(e).__name__)
         raise
 
-    folder = tempfile.TemporaryDirectory(prefix="anon-")  # mode 0700
+    folder = tempfile.TemporaryDirectory(prefix="zytto-")  # mode 0700
     if name == "agy":
         command, env = agy.command(binary, rest, url)
-        env["ANON_GMAIL"] = "1" if gmail else "0"
+        env["ZYTTO_GMAIL"] = "1" if gmail else "0"
         proxy.log(phase="listening")
     else:
         command, env = claude_command(binary, rest, url, Path(folder.name), gmail)
@@ -259,6 +258,7 @@ def main() -> int:
 
 def run() -> None:
     system.prepare()
+    adopt_old_data()
     code = main()
     sys.stdout.flush()
     os._exit(code)  # do not wait for a scan nobody needs any more

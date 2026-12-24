@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs or updates ai-cli-anonymizer on Linux and macOS:
-#   curl -LsSf https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/install.sh | sh
+# Installs or updates zytto on Linux and macOS:
+#   curl -LsSf https://raw.githubusercontent.com/webinadvance/zytto/main/install.sh | sh
 # It asks whether to add support for PDFs and images. "| sh -s -- --documents" or "--no-documents" answers in advance.
 set -eu
 
@@ -22,16 +22,17 @@ main() {
         echo "This uv is too old. Update it, for example with: uv self update" >&2
         exit 1
     fi
-    uv tool install --upgrade "${ANON_PACKAGE:-ai-cli-anonymizer}" --python 3.12 --torch-backend cpu
+    uv tool install --upgrade "${ZYTTO_PACKAGE:-zytto}" --python 3.12 --torch-backend cpu
+    uv tool uninstall ai-cli-anonymizer 2>/dev/null || true  # the name of this program up to 0.3.0b2
     uv tool update-shell || true
-    anon="$(uv tool dir --bin)/anon"
+    zytto="$(uv tool dir --bin)/zytto"
     # In "curl | sh" the input is this script, so the questions need the terminal.
     if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then
-        "$anon" setup "$@" </dev/tty
+        "$zytto" setup "$@" </dev/tty
     else
-        "$anon" setup "$@"
+        "$zytto" setup "$@"
     fi
-    echo "If anon is not found, open a new terminal."
+    echo "If zytto is not found, open a new terminal."
 }
 
 main "$@"

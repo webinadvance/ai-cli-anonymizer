@@ -13,11 +13,11 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from anonymizer.claude_api import NOTE, Blocked, StreamRestorer, anonymize_request, restore_input, split_safe
-from anonymizer.cli import claude_command
-from anonymizer.engine import Engine, SpanCache, chunks, load_key
-from anonymizer.proxy import Proxy, sse
-from anonymizer.spans import Span
+from zytto.claude_api import NOTE, Blocked, StreamRestorer, anonymize_request, restore_input, split_safe
+from zytto.cli import claude_command
+from zytto.engine import Engine, SpanCache, chunks, load_key
+from zytto.proxy import Proxy, sse
+from zytto.spans import Span
 
 
 class Names:
@@ -424,7 +424,7 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
             return r.status, r.headers, await r.text()
 
     async def test_preview_before_forwarding(self):
-        from anonymizer.scan import Refused
+        from zytto.scan import Refused
         reviewed = []
 
         def cancel(body):

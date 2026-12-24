@@ -63,9 +63,9 @@ def command(binary, args, url):
     prompts = {"-p", "--print", "--prompt", "-i", "--prompt-interactive"}
     own = [a for before, a in zip(["", *args], args) if before not in prompts]  # a prompt may say "server=localhost"
     if any((a.partition("=")[0] if a.startswith("-") else a) in forbidden for a in own):
-        raise SystemExit("[anon] use a local agy session without server or settings overrides")
+        raise SystemExit("[zytto] use a local agy session without server or settings overrides")
     if own and own[0] in ("login", "logout", "update", "mic-serve"):
-        raise SystemExit(f"[anon] run agy {own[0]} without anon. It sends nothing of yours to a model")
+        raise SystemExit(f"[zytto] run agy {own[0]} without zytto. It sends nothing of yours to a model")
     # Keep the shared daemon out of this session. A conventional HTTP client trying
     # to use the default cloud endpoint directly must fail instead.
     env = {"CLOUD_CODE_URL": url, "GOOGLE_GEMINI_BASE_URL": url}

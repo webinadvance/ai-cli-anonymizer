@@ -1,4 +1,4 @@
-"""anon scan [--all] [FOLDER or FILES]: finds private values in local documents before anything is sent.
+"""zytto scan [--all] [FOLDER or FILES]: finds private values in local documents before anything is sent.
 
 You click the ones to hide; every later session hides them everywhere from its first request.
 Values and files already decided on are not shown again; --all shows everything again.
@@ -44,7 +44,7 @@ MAX_BYTES = 100_000_000
 
 
 def _cipher(folder):
-    key = hmac.digest(load_key(folder), b"cli-anonymizer/choices/v1", "sha256")
+    key = hmac.digest(load_key(folder), b"cli-anonymizer/choices/v1", "sha256")  # the old name: saved choices depend on it
     return Fernet(base64.urlsafe_b64encode(key))
 
 
@@ -61,12 +61,12 @@ def load(path: Path = STORE) -> dict:
     except FileNotFoundError:
         return empty
     except (ValueError, InvalidToken, AttributeError, TypeError):  # never start a session with the user's choices silently missing
-        raise SystemExit(f"[anon] {path} cannot be read. Check the choices file and its original key") from None
+        raise SystemExit(f"[zytto] {path} cannot be read. Check the choices file and its original key") from None
 
 
 def forget(args):
     if args not in ([], ["--all"]):
-        raise SystemExit("usage: anon forget [--all]")
+        raise SystemExit("usage: zytto forget [--all]")
     if not STORE.exists():
         print("No saved choices.")
         return 0
@@ -258,7 +258,7 @@ def _pick_once(items, note):
     # Enter must not count before the ticks are in place: everything would be saved as not to hide.
     start = f"start:unbind(enter,ctrl-y)' --bind='load:{ticked + '+' if ticked else ''}first+rebind(enter,ctrl-y)"
     # On Windows a file that is still open cannot be read by fzf, so it is closed first.
-    options = tempfile.NamedTemporaryFile("w", prefix="anon-", suffix=".fzf", encoding="utf-8", delete_on_close=False)  # may be too long for an argument
+    options = tempfile.NamedTemporaryFile("w", prefix="zytto-", suffix=".fzf", encoding="utf-8", delete_on_close=False)  # may be too long for an argument
     shell, count = ("cmd /d /s /c", "%FZF_SELECT_COUNT%") if WINDOWS else ("sh -c", "$FZF_SELECT_COUNT")
     say = (lambda word: f"echo print({word}-{count})+accept") if WINDOWS else (lambda word: f'echo "print({word}-{count})+accept"')
     with options:
@@ -302,10 +302,10 @@ def decide(items: list[dict], chosen: list[dict], hashes: list[str] = ()) -> dic
 
 def window(items: list[dict] | dict, env: dict[str, str]) -> list[dict] | None:
     """The same list in a window of its own, because the CLI owns the terminal. None if the user closed it."""
-    with tempfile.TemporaryDirectory(prefix="anon-", dir=system.MEMORY) as d:
+    with tempfile.TemporaryDirectory(prefix="zytto-", dir=system.MEMORY) as d:
         path = Path(d, "ask.json")
         path.write_text(json.dumps(items))
-        end = system.run_in_window([sys.executable, "-I", "-m", "anonymizer.cli", "pick", str(path)], env, Path(d))
+        end = system.run_in_window([sys.executable, "-I", "-m", "zytto.cli", "pick", str(path)], env, Path(d))
         answer = Path(d, "answer.json")
         if not answer.exists():
             raise RuntimeError(f"review window failed or closed ({end})")
@@ -381,9 +381,9 @@ def scan(engine: Engine, targets: list[Path], key: bytes, say, again: bool = Fal
     """False on cancellation or unreadable documents."""
     for t in targets:
         if not t.exists():
-            raise SystemExit(f"[anon] {t} does not exist")
+            raise SystemExit(f"[zytto] {t} does not exist")
         if t.resolve() in (Path.home().resolve(), Path(t.resolve().anchor)):
-            raise SystemExit("[anon] choose the folder with the documents, not the whole home folder")
+            raise SystemExit("[zytto] choose the folder with the documents, not the whole home folder")
     store = load()
     files, other = find_files(targets)
     done = set(store["files"])

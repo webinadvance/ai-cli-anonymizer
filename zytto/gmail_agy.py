@@ -11,7 +11,7 @@ READ = ("gmail_list_labels", "gmail_search_messages", "gmail_get_message", "gmai
 
 def main():
     mcp = MCPServer("gmail-local")
-    if os.environ.get("ANON_GMAIL") == "1":
+    if os.environ.get("ZYTTO_GMAIL") == "1":
         # agy blocks direct model traffic. Only this connector needs the Gmail API.
         for key in ("NO_PROXY", "no_proxy"):
             os.environ[key] = "gmail.googleapis.com,www.googleapis.com,oauth2.googleapis.com"

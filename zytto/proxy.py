@@ -40,7 +40,7 @@ def sse(data: dict) -> bytes:
 
 def refuse(message: str, status: int = 400) -> web.Response:
     return web.json_response({"type": "error", "error": {
-        "type": "invalid_request_error", "message": f"Anonymizer: {message}. Nothing was sent."}}, status=status, headers={"x-should-retry": "false"})
+        "type": "invalid_request_error", "message": f"Zytto: {message}. Nothing was sent."}}, status=status, headers={"x-should-retry": "false"})
 
 
 class _ToLog(logging.Handler):
@@ -95,7 +95,7 @@ class Proxy:
         self.http = aiohttp.ClientSession(trust_env=False, timeout=aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=600))
         app = web.Application(client_max_size=128 * 1024 * 1024)
         app.router.add_route("*", "/{secret}/{path:.*}", self.handle)
-        quiet = logging.Logger("anonymizer.server")  # not attached to the root logger, so nothing reaches the terminal
+        quiet = logging.Logger("zytto.server")  # not attached to the root logger, so nothing reaches the terminal
         quiet.addHandler(_ToLog(self))
         self.runner = web.AppRunner(app, access_log=None, shutdown_timeout=1, logger=quiet)
         await self.runner.setup()
@@ -163,7 +163,7 @@ class Proxy:
             if request.transport is None or request.get(STARTED):
                 raise
             return web.json_response({"type": "error", "error": {
-                "type": "api_error", "message": f"Anonymizer: provider unreachable ({type(e).__name__})"}}, status=502)
+                "type": "api_error", "message": f"Zytto: provider unreachable ({type(e).__name__})"}}, status=502)
 
     async def reply(self, request: web.Request, up: aiohttp.ClientResponse, as_json: bool) -> web.StreamResponse:
         headers = [(k, v) for k, v in up.headers.items() if k.lower() not in HOP]

@@ -13,10 +13,10 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
-from anonymizer import MACOS, WINDOWS, cli, scan, setup, system
-from anonymizer.claude_api import anonymize_request, restore_input
-from anonymizer.engine import Engine
-from anonymizer.shell import powershell_quote
+from zytto import MACOS, WINDOWS, cli, scan, setup, system
+from zytto.claude_api import anonymize_request, restore_input
+from zytto.engine import Engine
+from zytto.shell import powershell_quote
 
 SHELLS = [s for s in ("pwsh", "powershell") if shutil.which(s)]
 
@@ -81,7 +81,7 @@ def press(keys):
     subprocess.run(command if WINDOWS else ["sudo", "-n", *command], check=True, timeout=30)
 
 
-@unittest.skipUnless(os.environ.get("ANON_TEST_WINDOW") and not system.window_problem(), "opens windows and types into them")
+@unittest.skipUnless(os.environ.get("ZYTTO_TEST_WINDOW") and not system.window_problem(), "opens windows and types into them")
 class WindowTests(unittest.TestCase):
     ITEMS = [{"value": "Elena Bertolazzi", "label": "PERSON", "sure": False, "count": 1, "around": "però «Elena»"},
              {"value": "Este", "label": "CITY", "sure": True, "count": 2, "around": "a Este"}]
@@ -154,7 +154,7 @@ class WindowTests(unittest.TestCase):
             while not terminal and time.monotonic() < end:
                 time.sleep(0.2)
                 lines = subprocess.run(["ps", "-axo", "tty=,command="], capture_output=True, text=True).stdout.splitlines()
-                terminal = next((x.split()[0] for x in lines if "anonymizer.cli pick" in x and x.startswith(("tty", "pts"))), None)
+                terminal = next((x.split()[0] for x in lines if "zytto.cli pick" in x and x.startswith(("tty", "pts"))), None)
             time.sleep(3)
             subprocess.run(["sudo", "-n", sys.executable, "-c", KEYS_UNIX, f"/dev/{terminal}", "SEND\\r"], check=True, timeout=30)
         thread.join(30)
@@ -247,7 +247,7 @@ class SystemTests(unittest.TestCase):
             self.assertNotIn("remote", script)
             self.assertIn("model: 'haiku'", script)
         for args in (["--bg", "x"], ["-p", "x", "--background"], ["agents"], ["ultrareview"], ["remote-control"], ["--cloud", "x"]):
-            with self.subTest(args), patch.object(sys, "argv", ["anon", "claude", "--no-review", *args]), patch.object(cli, "load_engine", side_effect=AssertionError), \
+            with self.subTest(args), patch.object(sys, "argv", ["zytto", "claude", "--no-review", *args]), patch.object(cli, "load_engine", side_effect=AssertionError), \
                     self.assertRaisesRegex(SystemExit, "cannot be anonymized|after the anonymizer has ended"):
                 cli.main()
 
@@ -266,7 +266,7 @@ class SystemTests(unittest.TestCase):
         self.assertEqual(body["messages"][0]["content"], "look (at) file.name and 100%40.5 @decorator a[at]b")
 
     def test_paths_with_spaces_are_hidden_whole(self):
-        from anonymizer.privacy import path_stems
+        from zytto.privacy import path_stems
         with tempfile.TemporaryDirectory() as d:
             home = Path(d).resolve() / "Marco De Quaglierini"
             project = home / "clienti legno" / "pratica7"
@@ -289,7 +289,7 @@ class SystemTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             counter = Path(d, "n")
             counter.write_text("0")
-            code = ("import sys, time; from pathlib import Path; from anonymizer.system import exclusive\n"
+            code = ("import sys, time; from pathlib import Path; from zytto.system import exclusive\n"
                     "p = Path(sys.argv[1])\n"
                     "for _ in range(20):\n"
                     "    with exclusive(p.with_suffix('.lock')):\n"
@@ -300,14 +300,14 @@ class SystemTests(unittest.TestCase):
 
     def test_policies(self):
         self.assertIsInstance(system.managed_settings(), list)
-        with patch.object(cli.sys, "argv", ["anon", "claude", "--no-review"]), patch.dict(os.environ, {}, clear=True), \
+        with patch.object(cli.sys, "argv", ["zytto", "claude", "--no-review"]), patch.dict(os.environ, {}, clear=True), \
                 patch.object(system, "managed_settings", return_value=[("policy", '{"env": {"ANTHROPIC_BASE_URL": "x"}}')]), \
                 self.assertRaisesRegex(SystemExit, "policy controls the provider"):
             cli.main()
 
     @unittest.skipUnless(WINDOWS, "batch files")
     def test_batch_files_get_no_commands(self):
-        with patch.object(cli.sys, "argv", ["anon", "claude", "--no-review", "-p", "a & calc"]), \
+        with patch.object(cli.sys, "argv", ["zytto", "claude", "--no-review", "-p", "a & calc"]), \
                 patch.object(cli.shutil, "which", return_value=r"C:\npm\claude.CMD"), self.assertRaisesRegex(SystemExit, "batch file"):
             cli.main()
 
@@ -315,8 +315,8 @@ class SystemTests(unittest.TestCase):
     def test_a_program_in_the_project_is_not_started(self):
         with tempfile.TemporaryDirectory() as d:
             shutil.copy(sys.executable, Path(d, "claude-from-project.exe"))
-            code = ("import shutil, sys; from anonymizer import cli; print(bool(shutil.which('claude-from-project')))\n"
-                    "sys.argv = ['anon', 'watch', '--help']; cli.main(); print(bool(shutil.which('claude-from-project')))")
+            code = ("import shutil, sys; from zytto import cli; print(bool(shutil.which('claude-from-project')))\n"
+                    "sys.argv = ['zytto', 'watch', '--help']; cli.main(); print(bool(shutil.which('claude-from-project')))")
             env = {k: v for k, v in os.environ.items() if k.lower() != "nodefaultcurrentdirectoryinexepath"} | {"PYTHONPATH": os.getcwd()}
             out = subprocess.run([sys.executable, "-c", code], cwd=d, env=env, capture_output=True, text=True, check=True).stdout
             self.assertEqual((out.split()[0], out.split()[-1]), ("True", "False"))

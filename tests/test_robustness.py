@@ -9,9 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from anonymizer import WINDOWS, cli, files, privacy, scan, system
-from anonymizer.claude_api import restore_input
-from anonymizer.engine import Engine, SpanCache, load_key
+from zytto import WINDOWS, cli, files, privacy, scan, system
+from zytto.claude_api import restore_input
+from zytto.engine import Engine, SpanCache, load_key
 
 
 class RobustnessTests(unittest.TestCase):
@@ -29,12 +29,13 @@ class RobustnessTests(unittest.TestCase):
 
     def test_refused_starts(self):
         for args, env, reason in [
-            (["claude", "--anon-stric"], {}, "unknown option"),
+            (["claude", "--zytto-stric"], {}, "unknown option"),
+            (["claude", "--anon-strict"], {}, "unknown option"),  # the old name must not be ignored
             (["claude"], {"ANTHROPIC_BASE_URL": "https://gateway.example.test"}, "ANTHROPIC_BASE_URL"),
             (["claude"], {}, "graphical session"),
-            (["claude", "--no-review", "--anon-strict"], {}, "strict mode"),
+            (["claude", "--no-review", "--zytto-strict"], {}, "strict mode"),
         ]:
-            with self.subTest(args), patch.object(cli.sys, "argv", ["anon", *args]), patch.dict(os.environ, env, clear=True), \
+            with self.subTest(args), patch.object(cli.sys, "argv", ["zytto", *args]), patch.dict(os.environ, env, clear=True), \
                     patch.object(cli.shutil, "which", return_value="/mock"), patch.object(system, "managed_settings", return_value=[]), \
                     patch.object(system, "WINDOWS", False), patch.object(system, "MACOS", False), \
                     self.assertRaisesRegex(SystemExit, reason):
@@ -126,7 +127,7 @@ class RobustnessTests(unittest.TestCase):
             self.assertEqual((self.root / "state/key").stat().st_mode & 0o777, 0o600)
 
     def test_span_cache_is_bounded(self):
-        with patch.object(SpanCache, "KEEP", 5), patch("anonymizer.engine.detector_version", return_value="v"):
+        with patch.object(SpanCache, "KEEP", 5), patch("zytto.engine.detector_version", return_value="v"):
             cache = SpanCache(self.root / "s.sqlite", b"k")
             for i in range(20):
                 cache.put(f"text {i}", [])

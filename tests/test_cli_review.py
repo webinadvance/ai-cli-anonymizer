@@ -3,17 +3,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from anonymizer import agy, cli, proxy, scan, system
-from anonymizer.engine import Engine
+from zytto import agy, cli, proxy, scan, system
+from zytto.engine import Engine
 
 
 class ReviewTests(unittest.TestCase):
     def test_review_is_on_unless_refused(self):
         for name, adapter, cls in [('claude', proxy, 'Proxy'), ('agy', agy, 'AgyProxy')]:
-            for flags in [[], ['--anon'], ['--no-review']]:
+            for flags in [[], ['--zytto-strict'], ['--no-review']]:
                 with self.subTest(name=name, flags=flags), tempfile.TemporaryDirectory() as folder:
                     engine = Engine([], b'k' * 32)
-                    with (patch.object(cli.sys, 'argv', ['anon', name, *flags]),
+                    with (patch.object(cli.sys, 'argv', ['zytto', name, *flags]),
                           patch.object(cli, 'STATE', Path(folder)),
                           patch.object(cli.shutil, 'which', return_value='/mock'),
                           patch.dict(cli.os.environ, {'DISPLAY': ':0', 'HOME': folder, 'USERPROFILE': folder}, clear=True),

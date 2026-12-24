@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from anonymizer import scan
-from anonymizer.claude_api import anonymize_request
-from anonymizer.engine import Engine
-from anonymizer.spans import Span
+from zytto import scan
+from zytto.claude_api import anonymize_request
+from zytto.engine import Engine
+from zytto.spans import Span
 
 
 class Finds:
@@ -142,7 +142,7 @@ if __name__ == "__main__":
 
 class SharedChoices(unittest.TestCase):
     def test_persisted_choices_across_clients(self):
-        from anonymizer.agy import scan as agy_request
+        from zytto.agy import scan as agy_request
         with tempfile.TemporaryDirectory() as d:
             store = Path(d, "known.json")
             scan.save({"hide": {"Anna Verdi": "PERSON", "Dr.ssa Rossi": "PERSON"}, "skip": ["Verdi", "Rossi"], "files": []}, store)
@@ -179,7 +179,7 @@ class SharedChoices(unittest.TestCase):
                 self.assertEqual(window.call_count, 1)
 
     def test_prompt_review_both_clients(self):
-        from anonymizer.agy import scan as agy_request
+        from zytto.agy import scan as agy_request
         text = "Pasted text\nDr. Verdi"
         for mode in ("agy", "claude", "claude_blocks"):
             e = Engine([], b"k"*32)
@@ -202,7 +202,7 @@ class SharedChoices(unittest.TestCase):
             e.ask.assert_called_once_with(e, [text])
 
     def test_filename_suffix_and_mistyped_extensions(self):
-        from anonymizer.agy import scan as agy_request
+        from zytto.agy import scan as agy_request
         e = Engine([], b"k"*32)
         e.hide_always({"Rossi_p2": "PERSON"})
         for ext in (".pd", ".pdfù", ".pdf"):

@@ -13,13 +13,13 @@ import re
 import sys
 from collections import defaultdict
 
-from anonymizer import rules
-from anonymizer.claude_api import anonymize_request
-from anonymizer.detectors import Gliner, Rizzo
-from anonymizer.engine import Engine
-from anonymizer.policy import COMMON, PLACEHOLDER, filter_spans
-from anonymizer.scan import candidates
-from anonymizer.spans import merge
+from zytto import rules
+from zytto.claude_api import anonymize_request
+from zytto.detectors import Gliner, Rizzo
+from zytto.engine import Engine
+from zytto.policy import COMMON, PLACEHOLDER, filter_spans
+from zytto.scan import candidates
+from zytto.spans import merge
 
 KINDS = {
     "names": {"name", "first_name", "last_name"},

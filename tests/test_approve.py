@@ -5,11 +5,11 @@ from unittest import mock
 import aiohttp
 from aiohttp import web
 
-from anonymizer import approve, privacy
-from anonymizer.claude_api import anonymize_request, restore_input
-from anonymizer.engine import Engine
-from anonymizer.proxy import Proxy
-from anonymizer.spans import Span
+from zytto import approve, privacy
+from zytto.claude_api import anonymize_request, restore_input
+from zytto.engine import Engine
+from zytto.proxy import Proxy
+from zytto.spans import Span
 
 IBAN = "IT77X0542811101000000749382"
 TYPE, SET = "mcp__computer-use-linux__type_text", "mcp__computer-use-linux__set_value"
@@ -97,7 +97,7 @@ class ApproveTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pango-view"), "needs pango-view")
     def test_real_ocr(self):
-        from anonymizer.files import ocr
+        from zytto.files import ocr
         restore_input(self.e, TYPE, {"text": self.tag})
         for size in (13, 18, 30):
             with tempfile.TemporaryDirectory() as d:
@@ -132,7 +132,7 @@ class ApproveTests(unittest.TestCase):
         self.assertNotIn("4821", json.dumps(anonymize_request(body, self.e)["messages"][0]["content"][0]["input"]["n"]).split("_")[0])
 
     def test_agy_types_and_hides_again(self):
-        from anonymizer import agy
+        from zytto import agy
         def call(server, tool, **arguments):
             args = {"ServerName": server, "ToolName": tool, "Arguments": arguments}
             obj = {"response": {"candidates": [{"content": {"parts": [{"functionCall": {"name": "call_mcp_tool", "args": args}}]}}]}}
@@ -153,7 +153,7 @@ class ApproveTests(unittest.TestCase):
         self.assertEqual(call("computer-use-linux", "type_text", text=self.tag)["Arguments"]["text"], self.tag)
 
     def test_window_numbers_come_back_as_numbers(self):
-        from anonymizer import agy
+        from zytto import agy
         tag = self.e._tag("PHONE", "91000000000001")
         self.assertEqual(restore_input(self.e, TYPE, {"text": "x", "window_id": tag})["window_id"], 91000000000001)
         self.assertEqual(restore_input(self.e, "mcp__other__x", {"window_id": tag})["window_id"], tag)
@@ -163,7 +163,7 @@ class ApproveTests(unittest.TestCase):
         self.assertEqual(agy._restore_call(self.e, "call_mcp_tool", args)["Arguments"]["window_id"], 91000000000001)
 
     def test_agy_call_ids_stay_paired(self):
-        from anonymizer import agy
+        from zytto import agy
         self.e.hide_always({"10000000000000000017": "PHONE"})
         body = {"contents": [{"role": "user", "parts": [{"functionResponse": {
             "id": "call_10000000000000000017", "name": "x", "response": {"id": "10000000000000000017"}}}]}]}
@@ -192,7 +192,7 @@ class ApproveTests(unittest.TestCase):
         self.assertNotIn("Verdini", json.dumps(anonymize_request(body, e)))
 
     def test_agy_home_paths_are_expanded(self):
-        from anonymizer import agy
+        from zytto import agy
         tag = self.e._tag("ID", "~/Documents/x")
         shown = agy._restore_call(self.e, "read_file", {"Path": tag + ".pdf"})
         self.assertEqual(shown, {"Path": str(Path.home() / "Documents/x.pdf")})

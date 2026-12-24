@@ -7,9 +7,9 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from anonymizer.agy import AgyProxy
-from anonymizer.engine import Engine
-from anonymizer.watch import render
+from zytto.agy import AgyProxy
+from zytto.engine import Engine
+from zytto.watch import render
 
 
 def reply(*bits, **extra):
@@ -67,7 +67,7 @@ class AgyProxyTests(unittest.IsolatedAsyncioTestCase):
             return r.status, await r.text()
 
     async def test_preview_before_forwarding(self):
-        from anonymizer.scan import Refused
+        from zytto.scan import Refused
         reviewed = []
 
         def cancel(body):
