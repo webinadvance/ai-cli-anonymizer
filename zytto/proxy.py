@@ -203,10 +203,10 @@ class Proxy:
                 for item in stream.rest():
                     await out.write(adapter.event(item))
 
-        async def ping() -> None:
+        async def ping(after: float = 2) -> None:
             """Held-back text must not look like a dead connection."""
             nonlocal last_write
-            if adapter.ping and time.monotonic() - last_write > 2:
+            if adapter.ping and time.monotonic() - last_write >= after:
                 await out.write(adapter.event(adapter.ping))
                 last_write = time.monotonic()
 
@@ -228,7 +228,7 @@ class Proxy:
             # In a thread: it may look up the target window, and other requests must not wait.
             job = asyncio.ensure_future(asyncio.to_thread(stream.feed, item))
             while not (await asyncio.wait({job}, timeout=2))[0]:
-                await ping()
+                await ping(0)  # it has just waited: a coarse clock, as on Windows, may not show the full two seconds
             for new in job.result():
                 await out.write(adapter.event(new))
                 last_write = time.monotonic()
