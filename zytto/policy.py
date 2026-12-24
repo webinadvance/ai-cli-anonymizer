@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from array import array
 from functools import lru_cache
 
@@ -25,6 +26,7 @@ COMMON |= {"claude code", "visual studio code", "github actions", "john doe", "j
 
 
 _ESCAPES = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
+_ESCAPE_BEFORE = re.compile(r"(?:%(?:25){0,3}[0-9A-Fa-f]{2})+$")
 _PLUS = re.compile(r"(?<=\S)\+(?=\S)")
 
 
@@ -94,14 +96,15 @@ def _reading(text: str, plus: bool) -> str:
 
 @lru_cache(4096)  # asked again for every cached text when a new value is found
 def readings(text: str) -> tuple[str, ...]:
-    """The text and the same readings, without the places, which is much faster."""
-    return tuple(dict.fromkeys(_levels(text, _reading))) if "+" in text or "%" in text else (text,)
+    """The text and the same readings, without the places, which is much faster. Also with every accent and its letter as one character."""
+    out = _levels(text, _reading) if "+" in text or "%" in text else [text]
+    return tuple(dict.fromkeys(out + [n for v in out if (n := unicodedata.normalize("NFKC", v)) != v]))
 
 
 def standalone_tags(text: str, known) -> list[tuple[int, int]]:
     """Placeholders this session made. Lookalikes and tags glued to other text get no protection."""
     return [m.span() for m in PLACEHOLDER.finditer(text) if m[0] in known
-            and not text[m.start() - 1:m.start()].isalnum() and not text[m.end():m.end() + 1].isalnum()]
+            and (not text[m.start() - 1:m.start()].isalnum() or _ESCAPE_BEFORE.search(text[max(0, m.start() - 9):m.start()])) and not text[m.end():m.end() + 1].isalnum()]
 
 
 def outside(text: str, s: Span, tags: list[tuple[int, int]]) -> list[Span]:
@@ -112,6 +115,8 @@ def outside(text: str, s: Span, tags: list[tuple[int, int]]) -> list[Span]:
     parts, pos = [], s.start
     for a, b in hit + [(s.end, s.end)]:
         piece = text[pos:max(pos, a)]
+        if b > a and (m := _ESCAPE_BEFORE.search(piece)):  # the F of %2F would later grow into the placeholder
+            piece, a = piece[:m.start()], pos + m.start()
         if sum(c.isalnum() for c in piece) >= 3 or s.label == "SECRET" and piece.strip():
             parts.append(Span(pos, a, s.label, s.source, s.score))
         pos = max(pos, b)

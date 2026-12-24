@@ -134,15 +134,15 @@ def _beyond(known: list[Span], spans: list[Span]) -> list[Span]:
 
 def _overlapping(rx: re.Pattern, text: str, known: list[Span]) -> list[Span]:
     r"""known, and what begins inside one of them: in C:\Users\Elena Bertolazzi both the path to Elena and the full name count."""
-    out = []
+    out, reach = [], 0
     for s in known:
         out.append(s)
-        pos, end = s.start + 1, s.end
+        pos, end = max(s.start + 1, reach), s.end  # what begins before reach has been seen with the one before
         while pos < end and (m := rx.search(text, pos, end + 5000)) and m.start() < end:  # not to the end of a long text for each of them
-            if m.end() > end:
-                out.append(Span(m.start(), m.end(), s.label, "known"))
-                end = m.end()
+            out.append(Span(m.start(), m.end(), s.label, "known"))
+            end = max(end, m.end())
             pos = m.start() + 1
+        reach = max(reach, end)
     return out
 
 
@@ -245,7 +245,7 @@ class Engine:
     def _tag(self, label: str, value: str) -> str:
         self.only_there.discard(value)  # found as a value of its own
         if label == "SECRET" and value and value not in self.secrets:
-            self.secrets.add(value)
+            self.secrets |= {value, unicodedata.normalize("NFKC", value)}  # the same secret, however its accents are written
             self._strong_rx = None
             self._verify_gen += 1
             self._forget(value)
@@ -262,10 +262,17 @@ class Engine:
 
     def hide_always(self, values: dict[str, str]) -> None:
         """Values the user picked in `zytto scan`: hidden from the first request, whatever the models say."""
-        values = expanded_choices(values)
+        joined = {}
+        for value, label in values.items():
+            word = " ".join(value.split())
+            if joined.get(word) not in LABELS or joined[word] in ("ID", "USERNAME"):  # the more exact label wins
+                joined[word] = label
+            if label == "SECRET":
+                joined.setdefault(value, label)  # known exactly as it is written
+        values = expanded_choices(joined)
         for word, label in list(values.items()):
             for form in ("NFKC", "NFD"):
-                values.setdefault(unicodedata.normalize(form, word), label)
+                values.setdefault(" ".join(unicodedata.normalize(form, word).split()), label)
         with self.lock:
             added = []
             for value, label in values.items():
@@ -306,8 +313,9 @@ class Engine:
     def _known(self, text: str) -> tuple[list[Span], list[Span], list[Span]]:
         """Every known value, also as a link writes it. Then all secrets and all choices, those that begin inside another value included."""
         known, secrets_, picked = [], [], []
-        views = unescaped(text)
-        for view, starts, ends in ((text, None, None), *views):
+        views = [(text, None, None), *unescaped(text)]
+        views += [privacy._normal_view(v, a or range(len(v)), b or range(1, len(v) + 1)) for v, a, b in views if not v.isascii() and privacy.normalize(v) != v]
+        for view, starts, ends in views:
             def at(s, label):
                 return Span(s.start, s.end, label, "known") if starts is None else Span(starts[s.start], ends[s.end - 1], label, "known")
 
@@ -319,7 +327,7 @@ class Engine:
                     if value in self.secrets:
                         secrets_.append(at(s, "SECRET"))
                     elif " ".join(value.split()).casefold() in self.chosen:
-                        picked.append(at(s, s.label))
+                        picked.append(at(s, self._known_label(value)))
         return _joined(known), _joined(secrets_), picked
 
     def _absorb(self, spans: list[Span], picked: list[Span]) -> list[Span]:
@@ -353,7 +361,7 @@ class Engine:
     def _promote(self, value: str) -> None:
         """From now on hide this value everywhere, also in texts already checked."""
         if value and value not in self.strong:
-            self.strong.add(value)
+            self.strong |= {value, unicodedata.normalize("NFKC", value)}
             self._strong_rx = None
             self._forget(value)
 
@@ -361,9 +369,9 @@ class Engine:
         return self.by_value.get(value, "").startswith("PERSON_")
 
     def _forget(self, value: str) -> None:
-        forms = self._is_name(value) and name_forms(value)
+        forms, normal = self._is_name(value) and name_forms(value), unicodedata.normalize("NFKC", value)
         for cache in (self.sent, self.replies, self.tool_inputs):
-            for text in [t for t in cache if any(value in v or forms and re.search(forms, v) for v in readings(t))]:
+            for text in [t for t in cache if any(value in v or normal in v or forms and re.search(forms, v) for v in readings(t))]:
                 del cache[text]
 
     def _models(self, text: str) -> list[Span]:
@@ -483,7 +491,7 @@ class Engine:
                 else:
                     other.append(self._pattern(w))
             # Apart from each other: in one pattern a short value could win over a longer one that begins at the same place.
-            kinds = ["|".join(other), "|".join(self._pattern(w) for w in words if w in self.secrets),
+            kinds = ["|".join(other), "|".join(re.escape(w) if len(w) >= 8 else self._pattern(w) for w in words if w in self.secrets),
                      *(f"{b}(?i:{privacy.words_regex(vals)}){a}" for (b, a), vals in chosen_groups.items())]
             if self.handles:
                 htrie = privacy.trie_regex(sorted(self.handles, key=len, reverse=True))
@@ -518,7 +526,8 @@ class Engine:
             value = self.by_tag.get(tag)
             if value is None or tag.rsplit("_", 1)[0] not in labels and tag not in also:
                 return tag
-            if tag.startswith("USERNAME_") and "PERSON" not in labels and tag not in also and any(c in value.casefold() for c in self.chosen):
+            if tag.startswith("USERNAME_") and "PERSON" not in labels and tag not in also and any(
+                    c in " ".join(v.split()).casefold() for v in readings(value) for c in self.chosen):
                 return tag
             if "SECRET" not in labels and not (secrets_too and tag in also) and self.holds_secret(value):
                 return tag

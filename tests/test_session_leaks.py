@@ -1,5 +1,6 @@
 """What the first real sessions with 0.3.0b3 let through. Invented data only."""
 import json
+import re
 import unittest
 
 from zytto import agy, privacy, rules
@@ -90,11 +91,130 @@ class SessionLeakTests(unittest.TestCase):
             text = f"q=%2Fstrasse&f={name}"
             self.assertEqual(e.restore(privacy.mask_leaks(text, e)), text)
 
+    def test_accents_written_as_characters_of_their_own(self):
+        link, value = "q=Cafe%CC%81%20Noir", "Caf\u00e9 Noir"
+        for chosen in ({value: "ID"}, {"Caf\u00e9": "ID"}, {}):
+            with self.subTest(chosen):
+                e = Engine([], b"k" * 32)
+                self.addCleanup(e.pool.shutdown)
+                e.hide_always(chosen)
+                first = e.anonymize_many([(link, False)])[0]
+                e.anonymize_many([("", False)], [value])
+                again = e.anonymize_many([(link, False)])[0]
+                self.assertRegex(again, "^q=[A-Z]+_[0-9a-f]{8}$")
+                self.assertEqual(e.restore(again, secrets_too=True, also=set(e.by_tag)), link)
+                for sent in (first, again):  # also what was sent before it was known as a secret
+                    if sent != link and "Noir" not in sent:
+                        self.assertEqual(e.restore(sent, labels=frozenset({"ID"})), sent)
+        e.anonymize_many([("", False)], ["Caf\u00e942"])
+        self.assertNotIn("42", re.sub("SECRET_[0-9a-f]{8}", "", e.anonymize_many([("q=Cafe%CC%8142", False)])[0]))
+
+    def test_a_secret_first_seen_with_accents_of_their_own(self):
+        for chosen in ({}, {"Caf\u00e9 Noir": "ID"}):
+            e = Engine([], b"k" * 32)
+            self.addCleanup(e.pool.shutdown)
+            e.hide_always(chosen)
+            e.anonymize_many([("", False)], ["Cafe\u0301 Noir", "Cafe\u030142"])
+            out = e.anonymize_many([("say Caf\u00e9 Noir and Caf\u00e942", False)])[0]
+            self.assertNotRegex(out, "Caf|Noir|42$")
+            self.assertTrue(e.holds_secret("Caf\u00e9 Noir"))
+            self.assertNotIn("Noir", e.restore(out, labels=frozenset({"ID"})))
+
+    def test_document_numbers_in_every_spelling(self):
+        for text, number in (("carta d'identit\u00e0: ca12345aa", "ca12345aa"), ("passeport: 12ab34567", "12ab34567"), ("personalausweis: c01x00t47", "c01x00t47"),
+                             ("ni number: qq 12 34 56 c", "qq 12 34 56 c"), ("carta d'identita CA 12345 AA", "CA 12345 AA"), ("ssn 536 22 1234", "536 22 1234"), ("passport: 48-92-1234", "48-92-1234"),
+                             ('{"id_card_number": "CA12345AA"}', "CA12345AA"), ('{"social_security_number": "536-22-1234"}', "536-22-1234"),
+                             ("holder_passport_no = YA1234567", "YA1234567"), ("driving licence MORGA657054SM9IJ", "MORGA657054SM9IJ"),
+                             ("Passport: YA1234567 ISSUED BY ITALY", "YA1234567"), ("passport YA1234567 2024 edition", "YA1234567")):
+            self.assertIn(number, [text[s.start:s.end] for s in rules.detect(text)], text)
+        for text in ("passport: 2026-01-15T10:30:00Z", "SSN CHECK 2024-05-01", "ssn-check-2024-01-10", "dni-v2-2024-05-01 build", "passport office 12345678 calls", "SSN 0x0001",
+                     "passport: 5-1-2026", "passport: 15-01-26", "passport: v20260115"):
+            self.assertEqual(rules.detect(text), [], text)
+
+    def test_a_placeholder_after_an_escape_stays_whole(self):
+        for escape in ("%2F", "%252F", "a%2F%2F"):
+            e = Engine([], b"k" * 32)
+            self.addCleanup(e.pool.shutdown)
+            e.hide_always({"Blue": "ID"})
+            link = f"https://x.test/?token={escape}{e.by_value['Blue']}"
+            out = e.anonymize_many([(link, False)])[0]
+            self.assertIn(e.by_value["Blue"], out)
+            self.assertFalse([s for s in e.secrets if "ID" in s or s.startswith("%")])
+
+    def engine(self, chosen=None, secrets=()):
+        e = Engine([], b"k" * 32)
+        self.addCleanup(e.pool.shutdown)
+        e.hide_always(chosen or {})
+        e.anonymize_many([("", False)], list(secrets))
+        return e
+
+    def test_the_same_secret_in_other_characters(self):
+        for secret, text in (("file42", "\ufb01le42"), ("pass42", "\uff50\uff41\uff53\uff53\uff14\uff12"), ("\u30acsecret42", "\u30ab\u3099secret42")):
+            e = self.engine(secrets=[secret])
+            out = e.anonymize_many([(f"see {text}", False)])[0]
+            self.assertRegex(out, "^see SECRET_[0-9a-f]{8}$")
+            self.assertEqual(e.restore(out, secrets_too=True, also=set(e.by_tag)), f"see {text}")
+        e = self.engine()
+        e.anonymize_many([("say Caf\u00e942", False)])  # sent before it was known as a secret
+        e.anonymize_many([("", False)], ["Cafe\u030142"])
+        self.assertNotIn("42 ", e.anonymize_many([("say Caf\u00e942", False)])[0] + " ")
+        e = self.engine(secrets=["secret_f", "inancial1"])
+        self.assertNotIn("nancial", privacy.mask_leaks(e.anonymize_many([("see secret_\ufb01nancial1 here", False)])[0], e))
+
+    def test_a_choice_inside_a_chain_of_values(self):
+        e = self.engine({"Elena Li": "PERSON"})
+        for value in ("Start Alpha", "Alpha Beta Elena Li Gamma", "Beta Elena"):
+            e._tag("ID", value)
+            e._promote(value)
+        self.assertNotRegex(e.anonymize_many([("Start Alpha Beta Elena Li Gamma", False)])[0], r"\bLi\b")
+
+    def test_user_names_never_bring_back_a_choice(self):
+        e = self.engine({"elena_9": "PERSON"})
+        text = "user=\uff45\uff4c\uff45\uff4e\uff41\uff3f\uff19"
+        out = privacy.mask_leaks(e.anonymize_many([(text, False)])[0], e)
+        self.assertNotIn("\uff45", e.restore(out, labels=frozenset({"USERNAME"})))
+        e = self.engine({"elena9 caf\u00e9": "ORG"})
+        e.anonymize_many([("mail my-elena9@example.test and user=my-elena9", False)])
+        out = e.anonymize_many([("https://site.test/my-elena9%20Caf%C3%A9", False)])[0]
+        self.assertNotIn("Caf", e.restore(out, labels=frozenset({"USERNAME"})))
+
+    def test_rules_read_accents_of_their_own(self):
+        for text, value in (("Carta d'identita\u0300 n. CA12345AA", "CA12345AA"), ("la password e\u0300 s3cr3t99", "s3cr3t99"), ("il pin della carta e\u0300 4821", "4821")):
+            self.assertIn(value, [text[s.start:s.end] for s in rules.detect(text)], text)
+
+    def test_choices_that_become_the_same(self):
+        e = self.engine({"Elena Rossi": "PERSON", "Elena  Rossi": "MANUAL"})
+        self.assertRegex(e.anonymize_many([("Elena Rossi and Rossi", False)])[0], r"^PERSON_\w{8} and PERSON_\w{8}$")
+        e = self.engine({"my  secret": "SECRET"})
+        self.assertTrue(e.holds_secret("path/my  secret"))
+
+    def test_choices_with_extra_spaces(self):
+        e = Engine([], b"k" * 32)
+        self.addCleanup(e.pool.shutdown)
+        e.hide_always({" 48213": "ID", "Blue  River": "ORG"})
+        out = e.anonymize_many([("order 148213, client 48213, Blue River and Blue  River", False)])[0]
+        self.assertRegex(out, r"^order 148213, client ID_\w{8}, ORG_\w{8} and ORG_\w{8}$")
+
+    def test_a_name_repeated_in_a_long_list_is_fast(self):
+        import time
+        e = Engine([], b"k" * 32)
+        self.addCleanup(e.pool.shutdown)
+        e.hide_always({"Elena Rossi": "PERSON"})
+        started = time.perf_counter()
+        e.anonymize_many([("Elena Rossi\n" * 4000, False)])
+        self.assertLess(time.perf_counter() - started, 5)  # it took half a minute
+
     def test_the_lines_for_machines_on_passports_and_id_cards(self):
         passport = "P<ITABERTOLAZZI<<ELENA<MARIA<<<<<<<<<<<<<<<<<<\nYA12345674ITA8501014F3001012<<<<<<<<<<<<<<04"
         for text in (json.dumps("x\nP<ITABERTOLAZZI<<ELENAMARIAALESSANDRAGIOVANN"), json.dumps("x\nP <ITABERTOLAZZI<<ELENA<<<<<<<<<<<<<<<<<<<<<"), passport, passport.replace("<", "\u00ab"), passport.replace("<", "&lt;"), json.dumps({"mrz": passport}),
                      passport.replace("ITA8501", " ITA8501").replace("<<<<<<<<", "<<<< <<<<"),
                      "P<ITABERTOLAZZIKKELENAKMARIAKKKKKKKKKKKKKKKK\nYA12345674ITA8501014F3001012BRTLNE85A41H501Z04",
+                     "PKITABERTOLAZZIKKELENAKMARIAKKKKKKKKKKKKKKKK\nYA12345674ITA8501014F3O01012BRTLNE85A41H501Z04",
+                     "P<ITABERTOLAZZIccELENA<MARIAcccccccccccccccc", "PcITABERTOLAZZIccELENAcMARIAcccccccccccccccc", "P<ITABERTOLAZZIccELENA cccccccccccccccc", "PcITABERTOLAZZIccELENA cccccccccc cccccccccc",
+                     "P<ITABERTOLAZZIccELENA<MARIA<BEATRICE<LUCIA", "BERTOLAZZIKKELENAKKKKKKKKKKKKK",
+                     "IKITACA12345AA4KKKKKKKKKKKKKKK\n8501014F 3001012ITAKKKKKKKKKKK8\nBERTOLAZZIKKELENAKKKKKKKKKKKKK", "YA12345674ITA8501014F300101BBRTLNE85A41H501Z04",
+                     "PKITABERTOLAZZICAVALCANTIKKELENAMARIACRISTIN\nYA12345674ITA8501014F3001012BRTLNE85A41H501Z04", "IDFRABERTOLAZZI<<<<<<<<<<<<<<<<<<<<<\n123456789012ELENA<<MARIA<<8501014F4",
+                     "C<ITACA12345AA4<<<<<<<<<<<<<<<\n8501014F3001012ITA<<<<<<<<<<<8\nBERTOLAZZI<<ELENA<MARIA<BEATRI",
                      "C<ITACA12345AA4<<<<<<<<<<<<<<<\n8501014F3001012ITA<<<<<<<<<<<8\nBERTOLAZZI<<ELENA<<<<<<<<<<<<<"):
             with self.subTest(text[:60]):
                 e = Engine([], b"k" * 32)
@@ -103,9 +223,11 @@ class SessionLeakTests(unittest.TestCase):
                 self.assertNotRegex(sent, "BERTOLAZZI|ELENA|MARIA|12345|850101|300101|BRTLNE")
                 self.assertEqual(e.restore(sent), text + "\n")
         for text in ("Passport No.\nYA1234567", "Carta d'identità n. CA12345AA", "SSN: 536-22-1234", "DNI 12345678Z", "Carta d'identita n. CA12345AA",
-                     '{"passport": "YA1234567"}', '{\\"passport_number\\": \\"YA1234567\\"}', "passportNumber='YA1234567'", "passport_no: YA1234567"):
+                     '{"passport": "YA1234567"}', '{\\"passport_number\\": \\"YA1234567\\"}', "passportNumber='YA1234567'", "passport_no: YA1234567", "passport: ya1234567"):
             self.assertEqual([s.label for s in rules.detect(text)], ["PASSPORT"], text)
-        for code in ("<<<<<<< HEAD\nfoo\n>>>>>>> BRANCH", "std::cout << VALUE << OTHER << std::endl;", "X = A<<B<<C<<D<<E<<F<<G<<H", "cat <<EOF > FILE.TXT",
+        for code in ("<<<<<<< HEAD\nfoo\n>>>>>>> BRANCH", "std::cout << VALUE << OTHER << std::endl;", "X = A<<B<<C<<D<<E<<F<<G<<H", "OUTSTREAM << DESCRIPTION << VALUE", "OUTPUTSTREAM<<HEADERDESCRIPTION", "FE17A5ED07FA8230190F11162B87597E76368ADB3B6589385BC594DB1AE6FA7E", "======= MERGE CONFLICT <<<<<<<",
+                     "IMPORTANT WARNING <<<<<\n0123456789ABCDEF0123456789ABCDEF",  "FLAGS<<SHIFT<<BITS<<WIDTH<<COUNT", "COUT << FIRST << SECOND << THIRD << FOURTH",
+                     "passport: 2026-01-15", "passport valid until 15 01 2026", "cat <<EOF > FILE.TXT",
                      "npm install passport-google-oauth20", "\u00abBUONGIORNO A TUTTI\u00bb \u00abCIAO\u00bb"):
             self.assertEqual(rules.detect(code), [], code)
 

@@ -234,6 +234,9 @@ def _card(value: str) -> str | None:
     return None
 
 
+_ACCENT = re.compile("[\u0300-\u036f]")  # written as a character of its own, as on macOS and in PDFs
+
+
 def _flat(text: str) -> str:
     """NFKC one character at a time, where positions stay the same: thin spaces, full-width digits."""
     if text.isascii():
@@ -244,12 +247,13 @@ def _flat(text: str) -> str:
 # The lines for machines at the bottom of passports and ID cards repeat name, number and birth date with "<" in between:
 # P<ITAROSSI<<MARIO<<<<. The country is glued to the surname, so nothing else finds it. OCR may read "<" as «, K or c and add spaces.
 _FILL = "<\u00ab\u2039"
-_MRZ_HINT = re.compile(rf"[{_FILL}] ?[{_FILL}]|\u00ab|&lt;&lt;|KKKKK|[MFX<]\d{{6}}")
+_MRZ_HINT = re.compile(rf"[{_FILL}] ?[{_FILL}]|\u00ab|&lt;&lt;|K{{5}}|c{{5}}|[A-Z]cc[A-Z]|[MFX<] ?[0-9OISBZ]{{6}}")
 _MRZ_WORD = re.compile(rf"(?:[A-Za-z0-9{_FILL}]|&lt;)+")
-_MRZ_NAMES = re.compile(r"[A-Z][A-Z<][A-Z<]{3}[A-Z<]*[A-Z]<<[A-Z][A-Z<]*")
+_MRZ_NAMES = re.compile(r"[A-Z]+(?:<[A-Z]+)*<<[A-Z]+(?:<[A-Z]+)*<?|[A-Z]{3,}KK[A-JL-Z]+(?:K[A-JL-Z]+)*K{5,}")
 # number, country, birth date, sex, expiry date: enough by itself, also without any "<"
-_MRZ_DATES = re.compile(r"(?<![A-Z0-9])(?:[A-Z0-9<]{9} ?[0-9O] ?[A-Z<]{1,3} ?[0-9OISBZ]{6} ?[0-9O] ?[MFX<] ?[0-9OISBZ]{6} ?[0-9O]|"
-                        r"[0-9OISBZ]{6}[0-9O][MFX<][0-9OISBZ]{6}[0-9O][A-Z<]{3})[A-Z0-9<]*")
+_MRZ_DATES = re.compile(r"(?<![A-Z0-9])(?:[A-Z0-9<]{9} ?N ?[A-Z<]{1,3} ?N{6} ?N ?[MFX<] ?N{6} ?N|N{7}[MFX<]N{7}[A-Z<]{3}|"
+                        r"DATE ?N ?[MFX<] ?DATE ?N ?[A-Z<]{3})[A-Z0-9<]*"
+                        .replace("DATE", "NN[01OI]N[0-3OISZ]N").replace("N", "[0-9OISBZ]"))
 
 
 def _mrz_groups(line: str) -> list[tuple[int, int, str]]:
@@ -257,9 +261,11 @@ def _mrz_groups(line: str) -> list[tuple[int, int, str]]:
     out, group = [], []
     for m in [*_MRZ_WORD.finditer(line), None]:
         word = m and re.sub(rf"[{_FILL}]|&lt;", "<", m[0])
-        fits = m and ("<" in word or re.fullmatch(r"[A-Z0-9]+", word))
+        fits = m and ("<" in word or re.fullmatch(r"[A-Z0-9c]+", word))
         if group and not (fits and line[group[-1][1]:m.start()].strip(" ") == ""):
             found = "".join(w for _, _, w in group)
+            if "cc" in found:  # "<" read as c
+                found = found.replace("c", "<")
             if len(found) >= 20 and sum(c.islower() and c not in "ceks" for c in found) <= len(found) / 5:
                 out.append((group[0][0], group[-1][1], found))
             group = []
@@ -277,11 +283,16 @@ def _mrz(text: str) -> list[tuple[int, int]]:
         line = text[start:end]
         if not _MRZ_HINT.search(line):
             continue
-        spans = [m.span() for m in _MRZ_DATES.finditer(re.sub(rf"[{_FILL}]", "<", line))]
+        spans = [m.span() for m in _MRZ_DATES.finditer(re.sub(rf"[{_FILL}]", "<", line))
+                 if "<" in m[0] or len(m[0]) <= 48 and not re.fullmatch("[0-9A-F]{32,}", m[0])]  # not a checksum
         for a, b, found in _mrz_groups(line):
-            fill = found.count("<")
-            fill += fill and sum(map(len, re.findall("K{5,}", found)))
-            if found[0] != "<" and re.search(r"[A-Z0-9]{3}", found) and (fill >= 5 or _MRZ_NAMES.fullmatch(found)):
+            fill = "<" in found and sum(map(len, re.findall("<|[Kc]{5,}", found)))
+            core, raw = found.rstrip("<"), line[a:b].rstrip(_FILL + " ")
+            # MERGE CONFLICT <<<<<<< is a comment, BITMASK << POSITION and FLAGS<<SHIFT are code.
+            filled = fill >= 5 and re.search("<{3}|[Kc]{5}", found) and ("<" in core or " " not in raw or sum(c.isdigit() for c in core) >= 6)
+            # A line without filling at the end is a full one, of 30 characters or more.
+            full = len(found) >= 28 and _MRZ_NAMES.fullmatch(found) and " << " not in line[a:b] and (len(found) >= 40 or "KKKKK" in found or re.search("(?<!<)<(?!<)", found))
+            if found[0] != "<" and re.search(r"[A-Z0-9]{3}", found) and (filled or full):
                 spans.append((a, b))
         if spans:
             sure.add(n)
@@ -289,22 +300,33 @@ def _mrz(text: str) -> list[tuple[int, int]]:
     for n in {k for n in sure for k in (n - 2, n - 1, n + 1, n + 2)} - sure:  # a full line has hardly any "<", or none
         if 0 <= n < len(lines):
             start, end = lines[n]
-            out += [(start + a, start + b) for a, b, found in _mrz_groups(text[start:end]) if "<" in found or sum(c.isdigit() for c in found) >= 6]
+            out += [(start + a, start + b) for a, b, found in _mrz_groups(text[start:end]) if "<" in found or "KKKKK" in found or "KK" in found and len(found) >= 28 or sum(c.isdigit() for c in found) >= 6]
     return out
 
 
 # The models find these too, but a number that says what it is needs no guess.
 _DOCUMENT = re.compile(
-    r"(?i:\b(?:passport|passaporto|carta d['\u2019 ]identit(?:\u00e0|a['\u2019]?)|identity card|id card|patente(?: di guida)?|driv(?:er|ing)(?:['\u2019]?s)? licen[cs]e|permesso di soggiorno|residence permit|"
-    r"ssn|social security|dni|nie|national insurance|ni number|bsn|pesel|steuer-id|tessera sanitaria|personalausweis|reisepass|passeport)(?![a-z])|passport(?=number|no\b))"
+    r"(?i:(?<![a-z0-9])(?:passport|passaporto|carta[ _-]?d['\u2019 _]?[ ]?identit(?:\u00e0|a['\u2019]?)|identity[ _-]?card|id[ _-]?card|patente(?: di guida)?|driv(?:er|ing)(?:['\u2019]?s)?[ _-]?licen[cs]e|"
+    r"permesso di soggiorno|residence[ _-]?permit|ssn|social[ _-]?security|dni|nie|national[ _-]?insurance|ni[ _-]number|bsn|pesel|steuer-?id|tessera[ _-]?sanitaria|personalausweis|reisepass|passeport)(?=number|no\b|[^a-z]))"
     r"(?i:[ \t]{0,3}(?:/[ \t]{0,3}[a-z]+)?[ \t_-]{0,3}(?:number|numero|num\.?|nummer|no\.?|nr\.?|n\.?[\u00b0\u00ba]?|#))?"
     r"(?:[ \t]{0,3}(?:is|\u00e8)?[ \t]{0,3}[:=]?\s{0,3}|\\?[\"']?\s{0,3}[:=]\s{0,3}\\?[\"'])"  # the second form: "passport_number": "YA1234567"
-    r"([A-Z0-9](?:[ -]?[A-Z0-9]){5,19})(?![\w-])")
+    r"(?!YEAR[ -]MONTH[ -]DAY(?!\d)|(?:DAY[ -]MONTH|MONTH[ -]DAY)[ -](?:YEAR(?!\d)|\d\d(?![\d-]| \d))|[a-z]{4}|[A-Z]{4,}[ -]|[vV]\d{1,2}-|v20\d{6}\b|0[xX])"
+    .replace("YEAR", r"(?:19|20)\d\d").replace("MONTH", r"(?:0?[1-9]|1[0-2])").replace("DAY", r"(?:0?[1-9]|[12]\d|3[01])") +  # not a date, a word, a version or code
+    # A space only between short groups, such as 536 22 1234, QQ 12 34 56 C and CA 12345 AA: not into the words that follow.
+    r"([A-Za-z0-9](?:(?:-|(?<![A-Za-z0-9]{7}) (?=\d)|(?<=\d\d \d\d) (?=[A-Za-z](?![A-Za-z0-9]))|(?<=[A-Z]{2} \d{5}) (?=[A-Z]{2}(?![A-Za-z0-9])))?[A-Za-z0-9]){5,19})(?![\w-])")
 
 STRUCTURED = {"EMAIL", "PHONE", "IBAN", "CF", "CARD", "PIVA"}
 
 
 def detect(text: str, *, structured_only=False) -> list[Span]:
+    if not _ACCENT.search(text):
+        return _detect(text, structured_only)
+    from .privacy import _normal_view
+    view, starts, ends = _normal_view(text, range(len(text)), range(1, len(text) + 1))
+    return [Span(starts[s.start], ends[s.end - 1], s.label, s.source, s.score) for s in _detect(view, structured_only)]
+
+
+def _detect(text: str, structured_only: bool) -> list[Span]:
     text = _flat(text)
     out = []
     for label, rx, group, check in RULES:
@@ -328,7 +350,7 @@ def detect(text: str, *, structured_only=False) -> list[Span]:
     if structured_only:
         # Keep the original overlap handling for addresses inside connection strings.
         if any(s.label == "EMAIL" for s in out):
-            return [s for s in detect(text) if s.label in STRUCTURED]
+            return [s for s in _detect(text, False) if s.label in STRUCTURED]
     else:
         out += [Span(a, b, "PASSPORT", "rules") for a, b in _mrz(text)]
         out += [Span(*m.span(1), "PASSPORT", "rules") for m in _DOCUMENT.finditer(text) if sum(c.isdigit() for c in m[1]) >= 5]

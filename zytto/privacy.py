@@ -174,10 +174,14 @@ def mask_leaks(text, engine):
                     at, source = [unit for unit, c in zip(units, pieces) for _ in c], part
                 else:
                     at, source = [(0, len(part))] * len(clean), part  # never seen: hide all of it, so that it comes back exactly
+                places = []
                 for a, b, label in inside:
                     first, last = at[a - base][0], at[b - base - 1][1]
-                    if first < pos:
-                        continue
+                    if places and first < places[-1][1]:  # both have a part of one ligature
+                        first, before, old = places.pop()
+                        last, label = max(last, before), "SECRET" if "SECRET" in (label, old) else old
+                    places.append((first, last, label))
+                for first, last, label in places:
                     with engine.lock:
                         out += [source[pos:first], engine._tag(label, source[first:last])]
                     pos = last
