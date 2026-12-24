@@ -57,6 +57,21 @@ jobs:
       - name: Masking of the test documents
         if: ${{ !cancelled() }}
         run: uv run --no-sync python -m bench.requests
+  results:
+    name: published results
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0  # the tags give the version
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - uses: ./.github/actions/documents
+      - run: uv sync --locked --python 3.12 --group bench
+      - run: uv run --no-sync zytto setup
+      - run: uv run --no-sync python -m bench.report --print --version "$GITHUB_REF_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash  # fails if the first command does
   installer:
     strategy:
       fail-fast: false

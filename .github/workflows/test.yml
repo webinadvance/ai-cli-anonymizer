@@ -26,7 +26,13 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - uses: ./.github/actions/documents
       - run: uv sync --locked --python 3.12
-      - run: uv run --no-sync zytto setup --ocr-only
+      - name: OCR data, again after a minute if GitHub does not answer
+        run: |
+          for wait in 60 60 0; do
+            uv run --no-sync zytto setup --ocr-only && exit 0
+            sleep $wait
+          done
+          exit 1
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} uv run --no-sync python -u -m unittest discover -v
         timeout-minutes: 8
       - name: Install as a tool
@@ -49,3 +55,14 @@ jobs:
           ./python -m pip install -q "$wheel" ${{ (runner.os == 'Linux' || runner.arch == 'ARM64' && runner.os == 'Windows') && '--extra-index-url https://download.pytorch.org/whl/cpu' || '' }}
           ./zytto --help
           ./python -c "import torch, onnxruntime, gliner2; print('torch', torch.__version__); assert torch.version.cuda is None"
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f commit="$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,22 +1,70 @@
-# Publishes a release on PyPI. PyPI trusts this workflow, so there is no token.
+# A new version on PyPI and a GitHub release. The Tests workflow starts it after every push to main that passes.
+# PyPI trusts this file by its name, so there is no token. The number comes from .github/next_version.py.
 name: Publish
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit of main to publish
+        required: true
 permissions:
   contents: read
+concurrency:
+  group: publish
+  cancel-in-progress: false
 jobs:
   pypi:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: pypi
     permissions:
       contents: read
       id-token: write
+    outputs:
+      tag: ${{ steps.number.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - run: uv build
-      - run: uv publish --trusted-publishing always
+      - id: number
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$COMMIT" main || { echo "not a commit of main"; exit 1; }
+          git checkout -q "$COMMIT"
+          if [ -n "$(git tag --contains "$COMMIT" 'v*')" ]; then echo "already released"; exit 0; fi
+          pypi=$(curl -fsS --retry 5 https://pypi.org/pypi/zytto/json | jq -r '.releases | keys[]')
+          read -r version tag <<< "$({ git tag; echo "$pypi"; } | python3 .github/next_version.py "$(uv version --short)")"
+          [ -n "$tag" ]
+          uv version --frozen "$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - if: steps.number.outputs.tag
+        run: uv build && uv publish --trusted-publishing always
+  release:
+    needs: pypi
+    if: needs.pypi.outputs.tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT: ${{ inputs.commit }}
+      TAG: ${{ needs.pypi.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          { git log --reverse --format='- %s' ${last:+"$last.."}"$COMMIT"; printf '\nUpdate with `zytto update`.\n'; } > "$RUNNER_TEMP/notes.md"
+          title=${TAG/-beta./ beta }
+          gh release create "$TAG" --target "$COMMIT" --title "$title" --notes-file "$RUNNER_TEMP/notes.md" ${{ contains(needs.pypi.outputs.tag, '-beta.') && '--prerelease' || '' }}
+          gh workflow run models.yml --ref "$TAG"  # a tag made by a workflow does not start it
