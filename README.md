@@ -49,11 +49,47 @@ It asks if you also want PDFs and images. Later, `zytto update` installs the new
 
 ## Use
 
+Put `zytto` in front of the command you already use:
+
 ```sh
-zytto claude   # or: zytto agy
+zytto claude                      # Claude Code
+zytto agy                         # Antigravity CLI
 ```
 
-That's it. If a value is doubtful, a window asks you first. Both work as usual, except for [a few features](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
+That's it. If a value is doubtful, a window asks you first. The options of Claude Code and agy still work:
+
+```sh
+zytto claude --continue
+zytto claude "Write a reminder to every customer in customers.csv who is 30 days late"
+zytto agy -p "Why does the import of customers.csv fail?"
+```
+
+**Documents.** First pick what to hide in a folder, then start:
+
+```sh
+zytto claude --zytto-scan=./contracts "Compare the contracts and list the deadlines"
+```
+
+**Very private work.** Dates and places are masked too, and you approve each request before it leaves:
+
+```sh
+zytto claude --zytto-strict --zytto-preview "Summarize medical-report.pdf"
+```
+
+**Gmail.** The AI searches and reads your mail, and sees placeholders for the people in it. You need to install [a local Gmail server](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#optional-integrations) yourself first, it is not included:
+
+```sh
+zytto claude --zytto-gmail "Find the last email from John Smith and write a reply"
+```
+
+**See it with your own eyes.** Watch what really leaves your computer, in two terminals:
+
+```sh
+zytto watch
+zytto claude --zytto-log
+```
+
+Both clients work as usual, except for [a few features](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
 
 <div align="center">
 
@@ -89,12 +125,25 @@ Does the AI need to see the picture, such as a design or a chart? `zytto claude 
 
 ## Options
 
+They work with `zytto claude` and `zytto agy`, before or after the options of the client.
+
+| Option | What it does |
+|---|---|
+| `--no-review` | Masks automatically, without questions about doubtful values |
+| `--zytto-strict` | Also masks dates, places and partial names |
+| `--zytto-scan=FOLDER` | First checks the documents in a folder and lets you pick what to hide |
+| `--zytto-preview` | Shows each request in its final form and waits for your approval |
+| `--zytto-log` | Keeps a copy of what is sent, in plain text on your computer, for `zytto watch` |
+| `--zytto-gmail` | Lets the AI read Gmail through a local server that you installed |
+| `--zytto-images` | Sends images and PDFs as they are, **unchecked**. Claude only |
+| `--zytto-type` | Lets computer use type real values that are not secrets. Hyprland on Linux only |
+
 | Command | What it does |
 |---|---|
-| `zytto claude --no-review` | Masks automatically, without questions about doubtful values |
-| `zytto claude --zytto-strict` | Also masks dates, places and partial names |
-| `zytto scan ./documents` | Choose what to hide before you start |
-| `zytto setup --documents` | Add PDFs and images later |
+| `zytto update` | Installs the newest version |
+| `zytto scan ./documents` | Only picks what to hide, for every later session |
+| `zytto forget` | Removes a saved choice |
+| `zytto setup --documents` | Adds PDFs and images later |
 
 More in the [guide](https://github.com/webinadvance/zytto/blob/main/GUIDE.md), including [pip and unattended installs](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#install).
 
