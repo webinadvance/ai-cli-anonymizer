@@ -22,7 +22,7 @@ main() {
         echo "This uv is too old. Update it, for example with: uv self update" >&2
         exit 1
     fi
-    uv tool install --upgrade "${ZYTTO_PACKAGE:-zytto}" --python 3.12 --torch-backend cpu
+    uv tool install --upgrade --refresh-package zytto "${ZYTTO_PACKAGE:-zytto}" --python 3.12 --torch-backend cpu
     uv tool uninstall ai-cli-anonymizer 2>/dev/null || true  # the name of this program up to 0.3.0b2
     uv tool update-shell || true
     zytto="$(uv tool dir --bin)/zytto"

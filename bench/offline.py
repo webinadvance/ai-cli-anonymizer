@@ -212,7 +212,7 @@ def main():
         (folder / "nota.txt").write_text(NOTE, encoding="utf-8")
         shutil.copy(HERE / "pdf/text.pdf", folder)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "GEMINI", "AGY"))}
-        env |= {"XDG_DATA_HOME": str(state), "PYTHONPATH": str(HERE.parent)}
+        env |= {"ZYTTO_NO_UPDATE_CHECK": "1", "XDG_DATA_HOME": str(state), "PYTHONPATH": str(HERE.parent)}
         name, *args = prepare(client, home, env)
         try:
             r = subprocess.run([sys.executable, "-c", LAUNCH, url, name, *([] if review else ["--no-review"]), *args],

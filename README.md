@@ -34,7 +34,7 @@ This installs the `zytto` command and two AI models that find private data toget
 | [Rizzo](https://huggingface.co/SoldaLabs/rizzo-pii-0.3B-onnx) | Italian data, names, phones, emails, documents | 0.6 GB |
 | [GLiNER2](https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi) | Names, companies, addresses, bank data, passwords | 1.2 GB |
 
-It asks if you also want PDFs and images. Run it again to update.
+It asks if you also want PDFs and images. Later, `zytto update` installs the newest version.
 
 ## Use
 

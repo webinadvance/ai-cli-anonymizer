@@ -13,6 +13,7 @@ Runs one CLI session through the local anonymizer. Doubtful values are shown to 
 
 zytto setup [--documents | --no-documents]
                    Download the models, or check them after an update. Asks whether to add PDFs and images.
+zytto update       Install the newest version. Sessions only tell you when there is one (ZYTTO_NO_UPDATE_CHECK=1 turns that off).
 zytto forget [--all]: remove one saved decision interactively or reset all decisions
 zytto watch [--history] [--clear]  Show complete logged model bodies, including repeated content.
 zytto scan [--all] [FOLDER or FILES]: only the check; the choices apply to every later session
@@ -107,6 +108,9 @@ def main() -> int:
     if name == "setup":
         from .setup import main as setup
         return setup(rest)
+    if name == "update":
+        from .update import main as update
+        return update(rest)
     if name == "watch":
         from .watch import main as watch
         return watch(rest)
@@ -179,6 +183,8 @@ def main() -> int:
         with open(log, "a", opener=lambda p, f: os.open(p, f, 0o600)) as stream:
             stream.write(json.dumps({"start":time.strftime("%F %T"), "pid":os.getpid()}) + "\n")
         say(f"diagnostics: {log}")
+    from . import update
+    newer = update.check()
     engine, key = load_engine()
     engine.gmail_enabled = gmail
     engine.strict = "--zytto-strict" in options
@@ -232,6 +238,8 @@ def main() -> int:
         proxy.log(phase="listening")
     else:
         command, env = claude_command(binary, rest, url, Path(folder.name), gmail)
+    if found := newer():
+        say(f"{found} is available. Update with: zytto update")
     say("ready to check model requests routed through this proxy")
     # The terminal sends Ctrl-C to both processes; only the CLI should react to it.
     signal.signal(signal.SIGINT, lambda *_: None)

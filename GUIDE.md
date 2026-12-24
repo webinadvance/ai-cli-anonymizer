@@ -31,7 +31,7 @@ pip install zytto --extra-index-url https://download.pytorch.org/whl/cpu
 
 | Task | Command |
 |---|---|
-| Update | Run the install command again |
+| Update | `zytto update`, or run the install command again |
 | Install the latest code instead | `uv tool install git+https://github.com/webinadvance/zytto`, needs Git |
 | Uninstall | `uv tool uninstall zytto` |
 | Delete the models | Delete the folder `zytto/models` in the data folder |
@@ -40,6 +40,8 @@ pip install zytto --extra-index-url https://download.pytorch.org/whl/cpu
 The data folder is `~/.local/share` on Linux and macOS and `%LOCALAPPDATA%` on Windows. `XDG_DATA_HOME` overrides it.
 
 Close running sessions before you update.
+
+Zytto never updates itself. When you start a session it asks PyPI for the newest version number, at most once a day, and tells you in one line if there is one. The request holds nothing about you or your files, but like every download it shows PyPI your IP address. `ZYTTO_NO_UPDATE_CHECK=1` in the environment turns it off. On Windows a running program cannot be replaced, so `zytto update` shows the commands to run. Do not use `uv tool upgrade`: it can download several GB of NVIDIA libraries.
 
 Up to 0.3.0b2 this program was called `ai-cli-anonymizer` and its command was `anon`. The install command removes the old version and keeps its models and saved choices. Options that began with `--anon-` now begin with `--zytto-`.
 
