@@ -13,7 +13,7 @@ from zytto import watch
 from zytto.adapters import agy
 from zytto.engine import Engine
 from bench.through import agy_request, anonymize_request
-from zytto.adapters.claude import restore_input
+from zytto.restore import restore_input
 from zytto.adapters import load
 from zytto.proxy import Proxy
 
@@ -142,7 +142,7 @@ class MailTests(unittest.TestCase):
                 return {"ServerName": "gmail-local", "ToolName": tool, "Arguments": values}
             def restore(tool, values):
                 if client == "agy":
-                    return agy._restore_call(e, "call_mcp_tool", args(tool, values))["Arguments"]
+                    return agy.ADAPTER.format.tools.restore(e, "call_mcp_tool", args(tool, values))["Arguments"]
                 return restore_input(e, prefix + tool, values)
             def send(call=None):
                 prompt = "Find mail from " + contact

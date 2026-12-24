@@ -3,12 +3,12 @@ from zytto import adapters
 
 
 def anonymize_request(body, engine, allow_images=False):
-    adapters.load("claude").anonymize(body, engine, allow_images)
+    adapters.load("claude").format.anonymize(body, engine, allow_images)
     return body
 
 
 def agy_request(body, engine):
-    return adapters.load("agy").anonymize(body, engine)
+    return adapters.load("agy").format.anonymize(body, engine)
 
 
 def claude_at(url):

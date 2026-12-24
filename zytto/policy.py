@@ -6,7 +6,7 @@ import unicodedata
 from array import array
 from functools import lru_cache
 
-from .rules import DUMMY, PUBLIC_EMAILS, _TYPES, _public_ip, _secret_value
+from .rules import DUMMY, PUBLIC_EMAILS, _TYPES, _public_ip, secret_value
 from .spans import Span, grow_to_word
 
 CANON = {"FULLNAME": "PERSON", "TELEPHONENUM": "PHONE", "CREDITCARDNUMBER": "CARD", "DOCID": "ID", "ID_DOC": "ID",
@@ -214,7 +214,7 @@ def filter_spans(text: str, rule_spans: list[Span], model_spans: list[Span], kno
             return False
         if s.label == "SECRET" and value.isalpha() and len(value) >= 5 and s.score >= .95 and value.lower() not in _TYPES | DUMMY:
             return bool(_NAMED.search(text[max(0, s.start - 30):s.start]))  # password: girasole
-        if s.label == "SECRET" and (" " in value or not _secret_value(value) or not re.search(r"\d|[^\w\s./-]", value)):
+        if s.label == "SECRET" and (" " in value or not secret_value(value) or not re.search(r"\d|[^\w\s./-]", value)):
             return False
         if s.label == "EMAIL" and any(s.start < x.end and x.start < s.end for x in secrets):
             return False
@@ -264,7 +264,13 @@ def _strings(node) -> str:
     return ""
 
 
-_RUN = re.compile(rf"(?:^|[;&|(`{{\n]|\b(?:sudo|exec|env|time|nohup|xargs)\s)\s*[\"']?({PLACEHOLDER.pattern})")
+_START = r"(?:^|[;&|(`{\n]|\b(?:sudo|exec|env|time|nohup|xargs)\s)[^\S\n]*[\"']?"  # where a shell expects the name of a program
+_RUN = re.compile(rf"{_START}({PLACEHOLDER.pattern})")
+# Programs that send what they are given. Only as a command: their names are also ordinary words and folders, as in ls ~/.claude
+_SENDER = re.compile(
+    _START + r"(?:[\w.~-]*/)*(?:(?:claude|codex|agy|gemini|opencode|wget2|w3m|lynx|elinks|smbclient|mosquitto_pub|yt-dlp|croc|(?:magic-)?wormhole|kdeconnect-cli|"
+    r"hf|huggingface-cli|vercel|netlify|wrangler|heroku|fly(?:ctl)?|tailscale|twine)(?![\w./-])"
+    r"|(?:psql|pg_dump|mysql|mariadb|mongosh?|redis-cli)\b[^\n;&|]{0,500}?\s(?:-h|--host)\b)")
 
 
 def visible_labels(tool: str, tool_input, by_tag=None) -> set[str]:
@@ -275,7 +281,7 @@ def visible_labels(tool: str, tool_input, by_tag=None) -> set[str]:
         # What the command is said to do is not run.
         text = _strings({k: v for k, v in tool_input.items() if k not in ("description", "toolAction", "toolSummary")} if isinstance(tool_input, dict) else tool_input)
         programs = " ".join((by_tag or {}).get(tag, "") for tag in _RUN.findall(text))  # /usr/bin/curl as a placeholder
-        if _NETWORK.search(text) or _NETWORK.search(programs):
+        if any(rx.search(x) for rx in (_NETWORK, _SENDER) for x in (text, programs)):
             return {"USERNAME"}  # needed for paths such as /home/<name>
         return set(LABELS) - {"SECRET"}
     return set()  # web, MCP and unknown tools can send data anywhere

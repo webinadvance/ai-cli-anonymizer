@@ -15,10 +15,11 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import MODELS, STATE, rules, privacy
+from . import MODELS, check, privacy, rules
 from .policy import (LABELS, NAME_GAP, PLACEHOLDER, as_read, filter_spans, handle_of, is_weak, name_forms, name_orders, readings, spaced, standalone_tags,
                      unescaped)
 from .spans import Span, merge
+from .text import normal_view, normalize, trie_regex, words_regex
 
 
 def detector_version():
@@ -351,12 +352,12 @@ class Engine:
                     groups.setdefault((*edges, "i", NAME_GAP), []).extend(o.lower() for o in orders)
             else:
                 groups.setdefault((*_ALONE, "", None), []).append(value)
-        out = [f"{before}(?{flags}:{privacy.words_regex(values, gap) if gap else privacy.trie_regex(values)}){after}"
+        out = [f"{before}(?{flags}:{words_regex(values, gap) if gap else trie_regex(values)}){after}"
                for (before, after, flags, gap), values in groups.items()]
         if single:
             out.append("|".join(sorted(single, key=len, reverse=True)))
         if self.handles:
-            handles = privacy.trie_regex(self.handles)
+            handles = trie_regex(self.handles)
             out.append(rf"(?<=[/@])(?:{handles})(?![\w-])|(?<![\w-])(?:{handles})(?=/)")
         return [re.compile(p) for p in out]
 
@@ -364,7 +365,7 @@ class Engine:
         """Every known value, also as a link writes it. Then all secrets and all choices, those that begin inside another value included."""
         known, secrets_, picked = [], [], []
         views = [(text, None, None), *unescaped(text)]
-        views += [privacy._normal_view(v, a or range(len(v)), b or range(1, len(v) + 1)) for v, a, b in views if not v.isascii() and privacy.normalize(v) != v]
+        views += [normal_view(v, a or range(len(v)), b or range(1, len(v) + 1)) for v, a, b in views if not v.isascii() and normalize(v) != v]
         for view, starts, ends in views:
             def at(s, label):
                 return Span(s.start, s.end, label, "known") if starts is None else Span(starts[s.start], ends[s.end - 1], label, "known")
@@ -509,7 +510,7 @@ class Engine:
                     if text not in self.sent:
                         self.sent[text] = self._replace(text, self.scans[text][1])
                 for text, _ in items:  # a reply holding a value learned after it was written
-                    if text in self.replies and text not in documents and privacy.leaks(self, self.replies[text]):
+                    if text in self.replies and text not in documents and check.leaks(self, self.replies[text]):
                         del self.replies[text]
                 for text, _ in items:
                     if text.strip() and text not in self.replies and text not in self.sent:
@@ -577,10 +578,10 @@ class Engine:
             return PLACEHOLDER.sub(one, text)
 
     def remember_reply(self, shown: str, original: str) -> None:
-        if privacy.has_structured(original):
+        if check.has_structured(original):
             if not self.holds_field(original):
                 return
-            original = privacy.mask_leaks(original, self)
+            original = check.mask_leaks(original, self)
         with self.lock:
             self.replies[shown] = original
 

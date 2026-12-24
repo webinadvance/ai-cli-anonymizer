@@ -9,7 +9,6 @@ import tarfile
 import time
 import zipfile
 from importlib.metadata import version
-from pathlib import Path
 from urllib.request import urlopen
 
 from . import MACOS, WINDOWS

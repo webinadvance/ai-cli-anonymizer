@@ -3,10 +3,10 @@ import json
 import re
 import unittest
 
-from zytto import privacy, rules
+from zytto import check, rules
 from zytto.adapters import agy
 from bench.through import agy_request, anonymize_request
-from zytto.adapters.claude import restore_input
+from zytto.restore import restore_input
 from zytto.engine import Engine
 
 PAGE = "Clinica Aurora, i tuoi referti - Google Chrome"
@@ -68,7 +68,7 @@ class SessionLeakTests(unittest.TestCase):
             e.hide_always(chosen)
             first = e.anonymize_many([(text, False)])[0]
             e.anonymize_many([("", False)], list(secrets_))
-            again = privacy.mask_leaks(e.anonymize_many([(text, False)])[0], e)  # as every request goes out
+            again = check.mask_leaks(e.anonymize_many([(text, False)])[0], e)  # as every request goes out
             for out in (first, again):
                 self.assertEqual(e.restore(out, secrets_too=True, also=set(e.by_tag)), text)
             return e, first, again
@@ -91,7 +91,7 @@ class SessionLeakTests(unittest.TestCase):
         e.hide_always({"Straße": "ID"})
         for name in ("cafe\u0301.txt", "\uff76\uff9e.txt", "\ufb01n.txt"):
             text = f"q=%2Fstrasse&f={name}"
-            self.assertEqual(e.restore(privacy.mask_leaks(text, e)), text)
+            self.assertEqual(e.restore(check.mask_leaks(text, e)), text)
 
     def test_accents_written_as_characters_of_their_own(self):
         link, value = "q=Cafe%CC%81%20Noir", "Caf\u00e9 Noir"
@@ -164,7 +164,7 @@ class SessionLeakTests(unittest.TestCase):
         e.anonymize_many([("", False)], ["Cafe\u030142"])
         self.assertNotIn("42 ", e.anonymize_many([("say Caf\u00e942", False)])[0] + " ")
         e = self.engine(secrets=["secret_f", "inancial1"])
-        for out in (e.anonymize_many([("see secret_\ufb01nancial1 here", False)])[0], privacy.mask_leaks("see secret_\ufb01nancial1 here", e)):
+        for out in (e.anonymize_many([("see secret_\ufb01nancial1 here", False)])[0], check.mask_leaks("see secret_\ufb01nancial1 here", e)):
             self.assertNotIn("nancial", out)
             self.assertEqual(e.restore(out, secrets_too=True, also=set(e.by_tag)), "see secret_\ufb01nancial1 here")
 
@@ -183,7 +183,7 @@ class SessionLeakTests(unittest.TestCase):
     def test_user_names_never_bring_back_a_choice(self):
         e = self.engine({"elena_9": "PERSON"})
         text = "user=\uff45\uff4c\uff45\uff4e\uff41\uff3f\uff19"
-        out = privacy.mask_leaks(e.anonymize_many([(text, False)])[0], e)
+        out = check.mask_leaks(e.anonymize_many([(text, False)])[0], e)
         self.assertNotIn("\uff45", e.restore(out, labels=frozenset({"USERNAME"})))
         e = self.engine({"elena9 caf\u00e9": "ORG"})
         e.anonymize_many([("mail my-elena9@example.test and user=my-elena9", False)])
@@ -319,7 +319,7 @@ class SessionLeakTests(unittest.TestCase):
                 return [next(iter(m["parts"][0].values())) for m in body["contents"]]
             first = send(history)
             tag = self.window(first[1]["response"]["output"])["title"]
-            shown = agy._restore_call(engine, "call_mcp_tool", {"ServerName": "computer-use-linux", "ToolName": "activate_window", "Arguments": {"title": tag}})
+            shown = agy.ADAPTER.format.tools.restore(engine, "call_mcp_tool", {"ServerName": "computer-use-linux", "ToolName": "activate_window", "Arguments": {"title": tag}})
             history += [call("b", "activate_window", shown["Arguments"]), back("b", {"output": "ok"})]
             again = send(history)
             yield engine, data, first[1]["response"]["output"], again[1]["response"]["output"], tag, shown["Arguments"]["title"], again[2]["args"]["Arguments"]["title"]

@@ -1,10 +1,13 @@
 from bench.through import agy_request, anonymize_request
 from zytto import rules
 import unittest
-from zytto import privacy
-from zytto.adapters import agy, claude
+from zytto import check, privacy
+from zytto.adapters import claude
 from zytto.engine import Engine
+from zytto.formats.anthropic import PROTOCOL
+from zytto.restore import restore_input
 from zytto.spans import Span
+from zytto.text import trie_regex
 
 
 class PrivacyTests(unittest.TestCase):
@@ -30,9 +33,9 @@ class PrivacyTests(unittest.TestCase):
 
     def test_final_guard_both_adapters(self):
         self.engine.hide_always({"Verdi": "PERSON"})
-        with self.assertRaises(privacy.ResidualData):
+        with self.assertRaises(check.ResidualData):
             anonymize_request({"messages": [], "model": "Documento_Verdi.pdf"}, self.engine)
-        with self.assertRaises(privacy.ResidualData):
+        with self.assertRaises(check.ResidualData):
             agy_request({"contents": [], "project": "Documento_VERDI.pdf"}, self.engine)
 
     def test_filename_words_without_model(self):
@@ -40,11 +43,11 @@ class PrivacyTests(unittest.TestCase):
 
     def test_verify_ignores_client_fields_and_names_the_place(self):
         self.engine.hide_always({"zebra": "PERSON"})
-        privacy.verify({"system": [{"type": "text", "text": "x-anthropic-billing-header: zebra"}],
+        check.verify({"system": [{"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1; cc_entrypoint=zebra;"}],
                         "messages": [{"role": "assistant", "content": [
-                            {"type": "tool_use", "id": "zebra", "name": "mcp__zebra__click", "input": {}}]}]}, self.engine)
-        with self.assertRaises(privacy.ResidualData) as caught:
-            privacy.verify({"messages": [{"role": "user", "content": [
+                            {"type": "tool_use", "id": "zebra", "name": "mcp__zebra__click", "input": {}}]}]}, self.engine, PROTOCOL)
+        with self.assertRaises(check.ResidualData) as caught:
+            check.verify({"messages": [{"role": "user", "content": [
                 {"type": "tool_use", "id": "t", "name": "x", "input": {"name": "zebra"}}]}]}, self.engine)
         self.assertEqual(caught.exception.where, "messages.0.content.0.input.name")
 
@@ -73,12 +76,12 @@ class PrivacyTests(unittest.TestCase):
         self.assertIn("PERSON_", body["messages"][0]["content"][1]["text"])
         self.assertIn("Verdi", body["messages"][0]["content"][0]["thinking"])
         # JSON Schema union types (list) must not raise TypeError in verify()
-        privacy.verify({"tools": [{"input_schema": {"properties": {"x": {"type": ["string", "null"]}}}}]}, self.engine)
+        check.verify({"tools": [{"input_schema": {"properties": {"x": {"type": ["string", "null"]}}}}]}, self.engine)
 
     def test_verify_and_replay_edge_cases(self):
         from zytto import rules
         # 1. Model-generated email in text & tool_use must be scanned on replay, not trip verify()
-        m = claude.restore_message({"content": [
+        m = claude.ADAPTER.format.restore({"content": [
             {"type": "text", "text": "write to someone@example.org"},
             {"type": "tool_use", "id": "1", "name": "Write", "input": {"file_path": "a", "content": "x someone@example.org"}},
         ]}, self.engine)
@@ -136,7 +139,7 @@ class PrivacyTests(unittest.TestCase):
                         for m in __import__("re").finditer("Niccolò Però", t)] if self.on else []
         det = LateName(False)
         eng = Engine([det], b"fixture")
-        shown = claude.restore_input(eng, "Write", {"file_path": "x", "content": "note for Niccolò Però today"})
+        shown = restore_input(eng, "Write", {"file_path": "x", "content": "note for Niccolò Però today"})
         det.on = True
         req = {"model": "m", "messages": [
             {"role": "user", "content": "the client is Niccolò Però"},
@@ -149,7 +152,7 @@ class PrivacyTests(unittest.TestCase):
         import re
         from zytto import shell
         # 1. trie_regex must match shorter prefix when longer word adds exactly 2 chars
-        rx = re.compile(privacy.trie_regex(["rossi", "rossini", "ab1234", "ab123456"]))
+        rx = re.compile(trie_regex(["rossi", "rossini", "ab1234", "ab123456"]))
         for w in ("rossi", "rossini", "ab1234", "ab123456"):
             self.assertIsNotNone(rx.fullmatch(w), f"trie_regex missed {w}")
         # 2. Evicted self.replies entry mid-request must still be re-masked, never returned raw

@@ -126,7 +126,19 @@ agy mcp add gmail-local -- "$HOME/.local/share/gmail-readonly-mcp/.venv/bin/pyth
 
 ## Develop and verify
 
-Everything but the message format is shared: `engine.py`, `rules.py`, `policy.py`, `privacy.py`, `scan.py` and `shared.py` serve every client. `proxy.py` is the only part that sends anything. Each client has one file in `zytto/adapters/`, which only describes it: how it starts, which addresses it may call, which fields hold text and how replies stream. `tests/test_connectors.py` runs the same cases through all of them and fails if they mask, ask or restore differently.
+A request goes through these parts, and all but the first two are the same for every client:
+
+| Part | What it does |
+|---|---|
+| `zytto/adapters/` | One file for each client: how it starts, which addresses it may call, how it names its tools |
+| `zytto/formats/` | One file for each message format: which fields hold text and how replies stream |
+| `collect.py` | Gathers the texts of a request and masks them together |
+| `engine.py` | Finds values with `rules.py` and the models in `detectors.py`, and swaps them for placeholders. `policy.py` says which findings to believe and what each tool may see |
+| `check.py` | Looks at the finished request once more, without trusting any of the above |
+| `proxy.py` | The only part that sends anything |
+| `restore.py` | Puts the real values back into replies and tool calls |
+
+`tests/test_connectors.py` runs the same cases through all clients and fails if they mask, ask or restore differently. [Contributing](CONTRIBUTING.md#add-a-client) explains how to add a client or a provider.
 
 ```sh
 git clone https://github.com/webinadvance/zytto.git

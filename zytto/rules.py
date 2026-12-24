@@ -6,6 +6,7 @@ import re
 import unicodedata
 
 from .spans import Span
+from .text import normal_view
 
 _ODD = dict(zip("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
                 [1, 0, 5, 7, 9, 13, 15, 17, 19, 21,
@@ -68,7 +69,7 @@ _REFERENCE = re.compile(
     r"[A-Za-z_][\w.]*\(.*\)[;,)]*|(?:~|\.{1,2})?/[\w./@+-]*")
 
 
-def _secret_value(s: str, shortest: int = 6) -> bool:
+def secret_value(s: str, shortest: int = 6) -> bool:
     """Skip references to a secret, such as ${VAR}, os.environ[...], <token> or the path of a key file."""
     return len(s) >= shortest and not _REFERENCE.fullmatch(s)
 
@@ -88,7 +89,7 @@ def _env_secret(m: re.Match) -> bool:
         return False
     if "pass" in name and re.search(r"\d", value) and re.fullmatch(r"\w+\(\d*\)|\S{4,5}", value):
         return not _VARIABLE.fullmatch(value) and not value.isdigit()
-    return _secret_value(value) and not value.isdigit()
+    return secret_value(value) and not value.isdigit()
 
 
 def _assigned_secret(m: re.Match) -> bool:
@@ -100,7 +101,7 @@ def _assigned_secret(m: re.Match) -> bool:
             return False
         if "pass" in m[0][:m.start(1) - m.start()].lower():
             return len(value) >= 4 and not _VARIABLE.fullmatch(value) and (bool(re.search(r"\d", value)) or not _LABEL.search(value))
-        return _secret_value(value) and not re.fullmatch(r"[A-Za-z]+(?:[ _.:-][A-Za-z]+)*", value)
+        return secret_value(value) and not re.fullmatch(r"[A-Za-z]+(?:[ _.:-][A-Za-z]+)*", value)
     if value.lower() in DUMMY:
         return False
     if value.isdigit():
@@ -108,7 +109,7 @@ def _assigned_secret(m: re.Match) -> bool:
     if re.fullmatch(r"[A-Za-z_][A-Za-z_.]*[()\[\]{}|A-Za-z_.]*", value):
         line = m.string.rfind("\n", 0, m.start()) + 1
         return bool(re.fullmatch(_LINE + r"[A-Z0-9_]{1,80}=", m.string[line:m.start(1)][:320])) and _env_secret(m)
-    return _secret_value(value)
+    return secret_value(value)
 
 
 def _link_code(s: str) -> bool:
@@ -148,7 +149,7 @@ RULES = [
                           r"xox[abprs]-[\w-]{10,}|sk-[\w-]{16,}|[rsp]k_(?:live|test)_\w{10,}|AIza[\w-]{30,})"), 0, None),
     ("SECRET", re.compile(r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+"), 0, None),
     ("SECRET", re.compile(r"(?i)\bbearer\s+(?=[\w.~+/-]*\d)([\w.~+/=-]{12,})"), 1, None),
-    ("SECRET", re.compile(r"\b[a-z][a-z0-9+.-]{0,20}://[^\s:/@]{0,200}:([^\s@/]+)@"), 1, lambda s: s.lower() not in DUMMY and _secret_value(s, 4)),
+    ("SECRET", re.compile(r"\b[a-z][a-z0-9+.-]{0,20}://[^\s:/@]{0,200}:([^\s@/]+)@"), 1, lambda s: s.lower() not in DUMMY and secret_value(s, 4)),
     ("SECRET", re.compile(r"(?i)(?:passw(?:or)?d|passwd|(?<![a-z])pass(?=[\"']?\s*[:=])|pwd|secret(?!ar)|token(?!i[sz])|api[_-]?key|access[_-]?key)[\w-]{0,40}"
                           r"[\"']?\s*[:=]\s*(\"(?:\\.|[^\"\\\n])+\"|'(?:\\.|[^'\\\n])+'|[^\s\"',;&`]+)"), 1, _assigned_secret),
     ("SECRET", re.compile(r"(?m)^" + _LINE + r"[A-Z0-9_]{0,60}(?:PASSW(?:OR)?D|PASS|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY)[A-Z0-9_]{0,40}="
@@ -326,8 +327,7 @@ STRUCTURED = {"EMAIL", "PHONE", "IBAN", "CF", "CARD", "PIVA"}
 def detect(text: str, *, structured_only=False) -> list[Span]:
     if not _ACCENT.search(text):
         return _detect(text, structured_only)
-    from .privacy import _normal_view
-    view, starts, ends = _normal_view(text, range(len(text)), range(1, len(text) + 1))
+    view, starts, ends = normal_view(text, range(len(text)), range(1, len(text) + 1))
     return [Span(starts[s.start], ends[s.end - 1], s.label, s.source, s.score) for s in _detect(view, structured_only)]
 
 

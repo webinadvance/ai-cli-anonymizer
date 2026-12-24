@@ -1,11 +1,13 @@
 """Every bug found by the audit of 2026-12-23. Invented data only."""
-import json, os, re, shlex, tempfile, unittest
+import json, os, re, shlex, tempfile, time, unittest
 from unittest import mock
 
-from zytto import files, policy, privacy, rules
-from zytto.adapters import agy
+from zytto import check, files, paths, policy
+from zytto.adapters import agy, claude
+from zytto.check import Blocked
 from bench.through import agy_request, anonymize_request
-from zytto.adapters.claude import Blocked, StreamRestorer, restore_input
+from zytto.formats import gemini
+from zytto.restore import restore_input
 from zytto.engine import Engine
 from zytto.spans import Span
 
@@ -117,7 +119,7 @@ class AuditTests(unittest.TestCase):
         tag = self.e._tag("PHONE", "3475550182")
         whole = {"account": 3475550182, "phone": "3475550182"}
         self.assertEqual(restore_input(self.e, "Read", {"account": tag, "phone": tag}), whole)
-        self.assertEqual(agy._restore_call(self.e, "replace_file_content", {"account": tag, "phone": tag}), whole)
+        self.assertEqual(agy.ADAPTER.format.tools.restore(self.e, "replace_file_content", {"account": tag, "phone": tag}), whole)
         schema["properties"]["account"]["type"] = "string"  # the tool changed
         anonymize_request({"messages": [{"role": "user", "content": "hi"}], "tools": [{"name": "Read", "input_schema": schema}]}, self.e)
         self.assertEqual(restore_input(self.e, "Read", {"account": tag}), {"account": "3475550182"})
@@ -142,18 +144,18 @@ class AuditTests(unittest.TestCase):
             folder, spaced = f"{d}/project", f"{d}/Contratto Elena Bertolazzi"
             os.mkdir(folder)
             open(spaced + ".pdf", "w").close()
-            self.assertEqual(list(privacy.path_stems(f"Go to {folder} and open README.md")), [folder])
-            self.assertEqual(list(privacy.path_stems(f"Go to {folder} and open src/main.py")), [folder, "src/main"])
-            self.assertEqual(list(privacy.path_stems(f"read {spaced}.pdf now")), [spaced])
-            self.assertEqual(list(privacy.path_stems("read /gone/Contratto Elena Bertolazzi.pdf now")), ["/gone/Contratto Elena Bertolazzi"])
+            self.assertEqual(list(paths.path_stems(f"Go to {folder} and open README.md")), [folder])
+            self.assertEqual(list(paths.path_stems(f"Go to {folder} and open src/main.py")), [folder, "src/main"])
+            self.assertEqual(list(paths.path_stems(f"read {spaced}.pdf now")), [spaced])
+            self.assertEqual(list(paths.path_stems("read /gone/Contratto Elena Bertolazzi.pdf now")), ["/gone/Contratto Elena Bertolazzi"])
 
     def test_extension_before_a_full_stop(self):
         for text, stem in (("Read /home/elena/contract.pdf.", "/home/elena/contract"), ("Read /srv/x/a.tar.gz.", "/srv/x/a.tar"),
                            ("Read /srv/x/contract.pdf, then stop", "/srv/x/contract")):
-            self.assertEqual(list(privacy.path_stems(text)), [stem])
+            self.assertEqual(list(paths.path_stems(text)), [stem])
 
     def test_text_held_back_survives_an_early_end(self):
-        r = StreamRestorer(self.e)
+        r = claude.ADAPTER.format.stream(self.e)
         r.feed({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
         out = r.feed({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Your IBAN"}}) + r.rest()
         self.assertEqual("".join(x["delta"]["text"] for x in out), "Your IBAN")
@@ -161,7 +163,7 @@ class AuditTests(unittest.TestCase):
 
     def test_new_folder_and_new_file(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(list(privacy.path_stems(f"Create {d}/new and add README.md")), [f"{d}/new"])
+            self.assertEqual(list(paths.path_stems(f"Create {d}/new and add README.md")), [f"{d}/new"])
 
     def test_description_of_a_command_is_not_run(self):
         tag = self.e._tag("ID", "/srv/docs/a")
@@ -170,11 +172,11 @@ class AuditTests(unittest.TestCase):
 
     def test_agy_paths_and_searches(self):
         path, mail = self.e._tag("ID", "./documents/invoice"), self.e._tag("EMAIL", "a+b@example.org")
-        self.assertEqual(agy._restore_call(self.e, "view_file", {"AbsolutePath": path + ".pdf"})["AbsolutePath"], os.path.abspath("documents/invoice.pdf"))
-        self.assertEqual(agy._restore_call(self.e, "view_file", {"AbsolutePath": "/srv/x"}), {"AbsolutePath": "/srv/x"})
-        found = agy._restore_call(self.e, "grep_search", {"Query": mail, "IsRegex": True, "SearchPath": "/srv"})["Query"]
+        self.assertEqual(agy.ADAPTER.format.tools.restore(self.e, "view_file", {"AbsolutePath": path + ".pdf"})["AbsolutePath"], os.path.abspath("documents/invoice.pdf"))
+        self.assertEqual(agy.ADAPTER.format.tools.restore(self.e, "view_file", {"AbsolutePath": "/srv/x"}), {"AbsolutePath": "/srv/x"})
+        found = agy.ADAPTER.format.tools.restore(self.e, "grep_search", {"Query": mail, "IsRegex": True, "SearchPath": "/srv"})["Query"]
         self.assertTrue(re.fullmatch(found, "a+b@example.org"))
-        self.assertEqual(agy._restore_call(self.e, "grep_search", {"Query": mail, "SearchPath": "/srv"})["Query"], "a+b@example.org")
+        self.assertEqual(agy.ADAPTER.format.tools.restore(self.e, "grep_search", {"Query": mail, "SearchPath": "/srv"})["Query"], "a+b@example.org")
 
     def test_numeric_password_inside_a_longer_number_does_not_block(self):
         self.e.anonymize_many([("DB_PWD=12345678", False)])
@@ -225,11 +227,21 @@ class AuditTests(unittest.TestCase):
     def test_gemini_data_is_data(self):
         self.assertNotIn("alice", json.dumps(self.gemini({"thoughtSignature": "alice@example.org"})))
         self.assertIn("fileUri", self.gemini({"fileUri": "local.txt"}))
-        with mock.patch.object(agy, "to_text", lambda _: "read text"):
+        with mock.patch.object(gemini, "to_text", lambda _: "read text"):
             out = self.gemini({"status": "fine", "output": "hello", "inlineData": {"mimeType": "image/png", "data": ""}})
         self.assertEqual(out, {"status": "fine", "output": "hello", "text": "read text"})
-        with self.assertRaises(agy.Blocked):
+        with self.assertRaises(check.Blocked):
             agy_request({"contents": [{"role": "user", "parts": [{"fileData": {"fileUri": "gs://x"}}]}]}, self.e)
+
+    def test_programs_that_send_what_they_are_given(self):
+        tag = self.e._tag("PERSON", "Giulia Ferrandini")
+        for command, sends in ((f"claude -p {tag}", True), (f"cd x && /usr/bin/codex exec {tag}", True), (f"sudo croc send {tag}.pdf", True), (f"echo {tag} | w3m x", True),
+                               (f"psql -h db.example.org -c \"select '{tag}'\"", True), (f"psql -c \"select '{tag}'\"", False), (f"grep -r {tag} ~/.claude", False),
+                               (f"ls ~/.claude/projects/{tag}", False), (f"cat links claude {tag}", False), (f"./links/run {tag}", False)):
+            self.assertEqual("Giulia" not in restore_input(self.e, "Bash", {"command": command})["command"], sends, command)
+        start = time.monotonic()
+        restore_input(self.e, "Bash", {"command": "\n" * 50000 + tag})
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_network_commands(self):
         tag = self.e._tag("PERSON", "Giulia Ferrandini")
@@ -242,7 +254,7 @@ class AuditTests(unittest.TestCase):
 
     def test_ligature_comes_back_as_written(self):
         self.e.hide_always({"office": "ID"})
-        out = privacy.mask_leaks("the o\ufb03ce key", self.e)
+        out = check.mask_leaks("the o\ufb03ce key", self.e)
         self.assertNotIn("\ufb03", out)
         self.assertEqual(self.e.restore(out), "the o\ufb03ce key")
 

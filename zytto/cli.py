@@ -27,7 +27,6 @@ zytto scan [--all] [FOLDER or FILES]: only the check; the choices apply to every
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import re
 import shutil
@@ -36,12 +35,12 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
+from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 
-from . import MODELS, WINDOWS, adapters, adopt_old_data, system
-from .engine import STATE, Engine, SpanCache, load_key
+from . import MODELS, STATE, WINDOWS, adapters, adopt_old_data, system
+from .engine import Engine, SpanCache, load_key
 
 REMOTE_FLAGS = {"--cloud", "--remote", "--teleport", "--remote-control", "--rc", "--environment"}
 
@@ -50,7 +49,7 @@ def say(text: str) -> None:
     print(f"\033[2m[zytto] {text}\033[0m" if sys.stderr.isatty() else f"[zytto] {text}", file=sys.stderr, flush=True)
 
 
-# What a session does beyond masking, in the words of the line shown at the start.
+# Every option of a session, with what it does beyond masking in the words of the line shown at the start.
 IN_USE = {"--zytto-images": "images and PDFs are sent UNCHECKED", "--zytto-log": "requests are saved here in plain text", "--zytto-gmail": "Gmail can be read",
           "--zytto-type": "real values can be typed into windows", "--no-review": "no questions about doubtful values", "--zytto-strict": "strict masking",
           "--zytto-preview": "every request waits for your approval"}
@@ -71,99 +70,102 @@ def load_engine() -> tuple[Engine, bytes]:
     return Engine([Rizzo(), Gliner()], key, SpanCache(STATE / "spans.sqlite", key)), key
 
 
-def main() -> int:
-    flags = {"--no-review", "--zytto-gmail", "--zytto-type", "--zytto-preview", "--zytto-strict", "--zytto-images", "--zytto-log"}
-    options = flags & set(sys.argv[1:])
-    to_scan = [a.partition("=")[2] or "." for a in sys.argv[1:] if a.split("=")[0] == "--zytto-scan"]
-    args = [a for a in sys.argv[1:] if a not in flags and a.split("=")[0] != "--zytto-scan"]
-    if unknown := [a for a in sys.argv[1:] if a.startswith(("--zytto", "--anon")) and a not in flags and a.split("=")[0] != "--zytto-scan"]:
-        raise SystemExit(f"[zytto] unknown option {unknown[0]}. See zytto --help")
-    clean_env = dict(os.environ)  # the detectors switch some libraries offline; the CLI must not inherit that
-    # Otherwise Windows would start a claude.exe or tesseract.exe that lies in the project folder.
-    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
-    if not args or args[0] in ("-h", "--help"):
-        print(__doc__)
-        return 0 if args else 2
-    name, rest = args[0], args[1:]
-    if name in ("setup", "update", "scan", "forget", *adapters.names()) and rest in (["--help"], ["-h"]):
-        print(__doc__)
-        return 0
-    if name == "setup":
-        from .setup import main as setup
-        return setup(rest)
-    if name == "update":
-        from .update import main as update
-        return update(rest)
-    if name == "watch":
-        from .watch import main as watch
-        return watch(rest)
-    if name == "pick":  # the review window
-        from . import scan
-        return scan.answer_window(Path(rest[0]))
-    if name == "forget":
-        from . import scan
-        return scan.forget(rest)
-    if name == "scan":
-        from . import scan
-        engine, key = load_engine()
-        return scan.main(rest, engine, key, say)
-    if name not in adapters.names():
-        raise SystemExit(f"[zytto] {name} is not supported yet, only {' and '.join(adapters.names())}")
-    adapter = adapters.load(name)
-    if remote := [a for a in rest if a.split("=")[0] in REMOTE_FLAGS]:
-        raise SystemExit(f"[zytto] {remote[0]} runs outside this computer, so it cannot be anonymized")
-    adapter.check(rest, clean_env, options)
+def _scan(args: list[str]) -> int:
+    from . import scan
+    engine, key = load_engine()
+    return scan.main(args, engine, key, say)
+
+
+# Everything but a session. Imported only when used: a session must start fast.
+COMMANDS = {
+    "setup": lambda args: import_module(".setup", __package__).main(args),
+    "update": lambda args: import_module(".update", __package__).main(args),
+    "watch": lambda args: import_module(".watch", __package__).main(args),
+    "forget": lambda args: import_module(".scan", __package__).forget(args),
+    "scan": _scan,
+    "pick": lambda args: import_module(".scan", __package__).answer_window(Path(args[0])),  # the review window
+}
+
+
+def parse(argv: list[str]) -> tuple[set[str], list[str], list[str]]:
+    """(options of Zytto, folders to scan first, everything else)"""
+    options, to_scan, rest = set(), [], []
+    for arg in argv:
+        name, _, value = arg.partition("=")
+        if arg in IN_USE:
+            options.add(arg)
+        elif name == "--zytto-scan":
+            to_scan.append(value or ".")
+        elif arg.startswith(("--zytto", "--anon")):
+            raise SystemExit(f"[zytto] unknown option {arg}. See zytto --help")
+        else:
+            rest.append(arg)
+    return options, to_scan, rest
+
+
+def program(adapter: adapters.Adapter, args: list[str]) -> str:
+    """The client itself, if it can be started with these arguments."""
     binary = adapter.find()
     if not binary:
-        raise SystemExit(f"[zytto] {name} not found")
-    if WINDOWS and binary.lower().endswith((".cmd", ".bat")) and any(re.search(r'[&|<>^%!"\r\n]', a) for a in rest):
+        raise SystemExit(f"[zytto] {adapter.name} not found")
+    if WINDOWS and binary.lower().endswith((".cmd", ".bat")) and any(re.search(r'[&|<>^%!"\r\n]', a) for a in args):
         # cmd.exe would run part of such an argument as a command.
-        raise SystemExit(f"[zytto] {binary} is a batch file and cannot take these arguments safely. Install the native {name}, or type the prompt in the session")
+        raise SystemExit(f"[zytto] {binary} is a batch file and cannot take these arguments safely. Install the native {adapter.name}, or type the prompt in the session")
+    return binary
 
-    from . import scan
-    from .proxy import Proxy
-    gmail = "--zytto-gmail" in options
-    if "--zytto-images" in options and not adapter.images:
-        raise SystemExit(f"[zytto] {name} always converts PDFs and images locally")
-    if "--zytto-type" in options and "--zytto-images" in options:
+
+def check_options(options: set[str], adapter: adapters.Adapter) -> None:
+    """Raises SystemExit if they do not go together, or do not work here."""
+    images, strict, review = "--zytto-images" in options, "--zytto-strict" in options, "--no-review" not in options
+    if images and not adapter.format.images:
+        raise SystemExit(f"[zytto] {adapter.name} always converts PDFs and images locally")
+    if "--zytto-type" in options and images:
         raise SystemExit("[zytto] typing requires local image conversion")
     if "--zytto-type" in options and (WINDOWS or system.MACOS):
         raise SystemExit("[zytto] --zytto-type works with Hyprland on Linux only")
-    review = "--no-review" not in options
-    if "--zytto-strict" in options and not review:
+    if strict and not review:
         raise SystemExit("[zytto] strict mode needs the review, so it cannot be combined with --no-review")
-    if "--zytto-strict" in options and "--zytto-images" in options:
+    if strict and images:
         raise SystemExit("[zytto] strict mode cannot send unchecked attachments")
     if review or "--zytto-preview" in options:
         if problem := system.window_problem():
             raise SystemExit(f"[zytto] {problem}. Use --no-review to mask automatically without questions")
         if "--zytto-preview" in options and not WINDOWS and not shutil.which("less"):
             raise SystemExit("[zytto] install less for preview")
-    from . import update
-    newer = update.check()
-    engine, key = load_engine()
-    engine.gmail_enabled = gmail
+
+
+def prepare(engine: Engine, key: bytes, options: set[str], to_scan: list[str], env: dict[str, str]) -> bool:
+    """Everything the engine must know before the first request. False if the user cancelled the scan."""
+    from . import scan
+    engine.gmail_enabled = "--zytto-gmail" in options
     engine.strict = "--zytto-strict" in options
     if engine.strict:
         say("strict privacy enabled")
     if to_scan and not scan.scan(engine, [Path(x).expanduser() for x in to_scan], key, say):
-        return 1
+        return False
     if " " in Path.home().name:  # a full name, as Windows likes to call home folders
         engine.hide_always({Path.home().name: "USERNAME"})
     if hide := scan.load()["hide"]:
         engine.hide_always(hide)
         say(f"{len(hide)} saved choices loaded for this session")
     engine.anonymize_many([("Prova di avvio del controllo locale.", True)])
-
-    if review:
-        engine.ask = scan.asker(clean_env)
-        clean_env |= adapter.waiting
+    if "--no-review" not in options:
+        engine.ask = scan.asker(env)
         say("you will be asked about doubtful values before they are sent")
-
     if "--zytto-type" in options:
         from .approve import approver
-        engine.approve = approver(clean_env)
+        engine.approve = approver(env)
+    return True
 
+
+def session(adapter: adapters.Adapter, binary: str, args: list[str], options: set[str], to_scan: list[str], env: dict[str, str]) -> int:
+    """Runs the client until it ends. Returns its exit status."""
+    from . import scan, update
+    from .proxy import Proxy
+    newer = update.check()
+    engine, key = load_engine()
+    if not prepare(engine, key, options, to_scan, env):
+        return 1
     bodies = None
     if "--zytto-log" in options:
         from .watch import new_log
@@ -174,8 +176,9 @@ def main() -> int:
     proxy = Proxy(engine, adapter, allow_images="--zytto-images" in options, log=STATE / adapter.log, bodies=bodies)
     proxy.log(phase="starting", pid=os.getpid(), bodies=bodies.name if bodies else None)
     if "--zytto-preview" in options:
-        clean_env |= adapter.waiting
-        proxy.preview = scan.previewer(clean_env)
+        proxy.preview = scan.previewer(env)
+    if "--no-review" not in options or proxy.preview:
+        env = env | adapter.waiting
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
     try:
@@ -184,34 +187,61 @@ def main() -> int:
         proxy.log(failed=type(e).__name__)
         raise
 
-    folder = tempfile.TemporaryDirectory(prefix="zytto-")  # mode 0700
-    command, env = adapter.command(binary, rest, url, Path(folder.name), gmail)
-    proxy.log(phase="listening")
-    say(summary(options))
-    if found := newer():
-        say(f"{found} is available. Update with: zytto update")
-    say("ready to check model requests routed through this proxy")
-    # The terminal sends Ctrl-C to both processes; only the CLI should react to it.
-    signal.signal(signal.SIGINT, lambda *_: None)
-    child = subprocess.Popen(command, env={**clean_env, **env})
-    for sig in (signal.SIGTERM, signal.SIGBREAK if WINDOWS else signal.SIGHUP):
-        signal.signal(sig, lambda s, _: child.terminate() if WINDOWS else child.send_signal(s))
+    with tempfile.TemporaryDirectory(prefix="zytto-") as folder:  # mode 0700
+        command, own = adapter.command(binary, args, url, Path(folder), "--zytto-gmail" in options)
+        proxy.log(phase="listening")
+        say(summary(options))
+        if found := newer():
+            say(f"{found} is available. Update with: zytto update")
+        say("ready to check model requests routed through this proxy")
+        code = run_client(command, env | own)
     try:
-        code = child.wait()
-    finally:
-        folder.cleanup()
-        try:
-            asyncio.run_coroutine_threadsafe(proxy.stop(), loop).result(5)
-        except Exception:  # the CLI is gone; its exit status matters more
-            pass
+        asyncio.run_coroutine_threadsafe(proxy.stop(), loop).result(5)
+    except Exception:  # the CLI is gone; its exit status matters more
+        pass
     proxy.log(exit=code, checked_requests=proxy.count)
     if not proxy.count:
         say("WARNING: no model requests checked. Do not use sensitive data.")
     hidden = engine.stats()
     say(f"hidden in this session: {', '.join(f'{n} {k}' for k, n in sorted(hidden.items())) or 'nothing'}")
+    return code
+
+
+def run_client(command: list[str], env: dict[str, str]) -> int:
+    # The terminal sends Ctrl-C to both processes; only the CLI should react to it.
+    signal.signal(signal.SIGINT, lambda *_: None)
+    child = subprocess.Popen(command, env=env)
+    for sig in (signal.SIGTERM, signal.SIGBREAK if WINDOWS else signal.SIGHUP):
+        signal.signal(sig, lambda s, _: child.terminate() if WINDOWS else child.send_signal(s))
+    code = child.wait()
     if WINDOWS:  # such as 0xC000013A after Ctrl-C, which does not fit in the signed number of os._exit
         return code - 2 ** 32 if code >= 2 ** 31 else code
     return code if code >= 0 else 128 - code
+
+
+def main() -> int:
+    options, to_scan, args = parse(sys.argv[1:])
+    env = dict(os.environ)  # the detectors switch some libraries offline; the CLI must not inherit that
+    # Otherwise Windows would start a claude.exe or tesseract.exe that lies in the project folder.
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if args else 2
+    name, *rest = args
+    if rest in (["--help"], ["-h"]) and (name in adapters.names() or name in COMMANDS and name != "watch"):  # it has a text of its own
+        print(__doc__)
+        return 0
+    if name in COMMANDS:
+        return COMMANDS[name](rest)
+    if name not in adapters.names():
+        raise SystemExit(f"[zytto] {name} is not supported yet, only {' and '.join(adapters.names())}")
+    adapter = adapters.load(name)
+    if remote := [a for a in rest if a.split("=")[0] in REMOTE_FLAGS]:
+        raise SystemExit(f"[zytto] {remote[0]} runs outside this computer, so it cannot be anonymized")
+    adapter.check(rest, env, options)
+    binary = program(adapter, rest)
+    check_options(options, adapter)
+    return session(adapter, binary, rest, options, to_scan, env)
 
 
 def run() -> None:

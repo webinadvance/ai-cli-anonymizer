@@ -13,9 +13,9 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
-from zytto import MACOS, WINDOWS, cli, scan, setup, system
+from zytto import WINDOWS, cli, scan, setup, system
 from bench.through import anonymize_request
-from zytto.adapters.claude import restore_input
+from zytto.restore import restore_input
 from zytto.engine import Engine
 from zytto.shell import powershell_quote
 
@@ -267,7 +267,7 @@ class SystemTests(unittest.TestCase):
         self.assertEqual(body["messages"][0]["content"], "look (at) file.name and 100%40.5 @decorator a[at]b")
 
     def test_paths_with_spaces_are_hidden_whole(self):
-        from zytto.privacy import path_stems
+        from zytto.paths import path_stems
         with tempfile.TemporaryDirectory() as d:
             home = Path(d).resolve() / "Marco De Quaglierini"
             project = home / "clienti legno" / "pratica7"

@@ -4,7 +4,8 @@ import os
 import unittest
 
 from bench.through import agy_request as scan
-from zytto.adapters.agy import ADAPTER, Blocked, restore
+from zytto.adapters.agy import ADAPTER
+from zytto.check import Blocked
 from zytto.engine import Engine
 from tests.test_files import PDFS
 
@@ -29,10 +30,10 @@ class AgyTests(unittest.TestCase):
         scan({"contents": [{"parts": [part]}]}, self.engine)
         tag = part["functionResponse"]["response"]["output"]
         self.assertTrue(tag.startswith("PERSON_"))
-        tails = {}
+        stream = ADAPTER.format.stream(self.engine)
         for raw, expected in [(tag[:6], ""), (tag[6:], "Zanotti")]:
             p = {"text": raw}
-            restore({"response": {"candidates": [{"content": {"parts": [p]}}]}}, self.engine, tails)
+            stream.feed({"response": {"candidates": [{"content": {"parts": [p]}}]}})
             self.assertEqual(p["text"], expected)
 
     def test_block(self):
@@ -53,7 +54,7 @@ class AgyTests(unittest.TestCase):
         tag = part["text"].splitlines()[0]
         self.assertRegex(tag, r"^ID_[0-9a-f]{8}\.pdf$")
         call = {"name": "read_file", "args": {"Path": tag}}
-        restore({"candidates": [{"content": {"parts": [{"functionCall": call}]}}]}, self.engine)
+        ADAPTER.format.restore({"candidates": [{"content": {"parts": [{"functionCall": call}]}}]}, self.engine)
         self.assertEqual(call["args"]["Path"], path)
 
     def test_read_file_pdf_response(self):
@@ -109,7 +110,7 @@ class AgyTests(unittest.TestCase):
             {"functionCall": {"name": "update_steps", "args": {"steps": [{"title": p_tag}]}}},
             {"functionCall": {"name": "search_web", "args": {"query": p_tag}}},
         ]
-        restore({"candidates": [{"content": {"parts": calls}}]}, self.engine)
+        ADAPTER.format.restore({"candidates": [{"content": {"parts": calls}}]}, self.engine)
         self.assertIn("Zanotti", calls[0]["functionCall"]["args"]["Content"])
         self.assertIn("Zanotti", calls[1]["functionCall"]["args"]["Target"])
         self.assertIn("Zanotti", calls[2]["functionCall"]["args"]["CommandLine"])
@@ -120,11 +121,11 @@ class AgyTests(unittest.TestCase):
 
     def test_finish_reason_restores_tail(self):
         p_tag = next(t for t, v in self.engine.by_tag.items() if v == "Zanotti")
-        tails, replies = {}, {}
+        stream = ADAPTER.format.stream(self.engine)
         ev1 = {"response": {"candidates": [{"index": 0, "content": {"parts": [{"text": f"Hi {p_tag[:7]}"}]}}]}}
         ev2 = {"response": {"candidates": [{"index": 0, "content": {"parts": [{"text": p_tag[7:]}]}, "finishReason": "STOP"}]}}
-        restore(ev1, self.engine, tails, replies)
-        restore(ev2, self.engine, tails, replies)
+        stream.feed(ev1)
+        stream.feed(ev2)
         text = "".join(pt["text"] for ev in (ev1, ev2) for pt in ev["response"]["candidates"][0]["content"]["parts"])
         self.assertEqual(text, "Hi Zanotti")
         self.assertIn("Hi Zanotti", self.engine.replies)
@@ -143,5 +144,5 @@ class AgyTests(unittest.TestCase):
         self.assertTrue(args["password"].startswith("SECRET_"))
         tag = self.engine._tag("ADDRESS", 'Via "Roma" 1')
         obj = {"response": {"candidates": [{"content": {"parts": [{"text": '{"a": "%s"}' % tag}]}}]}}
-        restore(obj, self.engine, as_json=True)
+        ADAPTER.format.restore(obj, self.engine, as_json=True)
         self.assertEqual(json.loads(obj["response"]["candidates"][0]["content"]["parts"][0]["text"]), {"a": 'Via "Roma" 1'})

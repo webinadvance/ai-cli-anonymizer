@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 
 from bench.through import agy_request, anonymize_request
-from zytto import WINDOWS, adapters, shared
-from zytto.adapters import agy, claude
+from zytto import WINDOWS, adapters, formats, restore
+from zytto.adapters import agy
 from zytto.engine import Engine
 from zytto.spans import Span
 from bench import corpus
@@ -97,8 +97,8 @@ class ConnectorTests(unittest.TestCase):
                 engine = Engine([], b"k" * 32)
                 tag = engine._tag("PERSON", "Elena d'Arc")
                 put = lambda args: {k: v.replace("TAG", tag) for k, v in args.items()}
-                self.assertEqual([*shared.restore_input(engine, claude_tool, put(claude_args)).values()],
-                                 [*agy._restore_call(engine, agy_tool, put(agy_args)).values()])
+                self.assertEqual([*restore.restore_input(engine, claude_tool, put(claude_args)).values()],
+                                 [*agy.ADAPTER.format.tools.restore(engine, agy_tool, put(agy_args)).values()])
 
     def test_the_numbers_of_the_cli_are_not_card_numbers(self):
         from zytto import rules
@@ -120,14 +120,15 @@ class ConnectorTests(unittest.TestCase):
     def test_every_client_is_tested_here(self):
         self.assertEqual(set(THROUGH), set(adapters.names()), "a new adapter needs a function here that sends a text through it")
 
-    def test_adapters_hold_no_detection_of_their_own(self):
+    def test_adapters_and_formats_hold_no_detection_of_their_own(self):
         for name in adapters.names():
             adapter = adapters.load(name)
             self.assertEqual(adapter.name, name)
-            self.assertIs(type(adapter).anonymize, adapters.Adapter.anonymize)  # with the final check
-            source = Path(adapters.__file__).with_name(f"{name}.py").read_text(encoding="utf-8")
+            self.assertIs(type(adapter.format).anonymize, formats.Format.anonymize)  # with the final check
+        for path in [p for package in (adapters, formats) for p in Path(package.__file__).parent.glob("*.py") if p.name != "__init__.py"]:
+            source = path.read_text(encoding="utf-8")
             for word in ("detect(", "filter_spans", "merge(", "_tag(", "Gliner", "Rizzo", "anonymize_many", "verify", "aiohttp"):
-                self.assertNotIn(word, source, name)
+                self.assertNotIn(word, source, path.name)
 
 
 if __name__ == "__main__":

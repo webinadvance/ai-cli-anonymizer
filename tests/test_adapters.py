@@ -10,8 +10,11 @@ from aiohttp import web
 
 from zytto.adapters import Adapter, Route
 from zytto.engine import Engine
+from zytto.formats import Format
 from zytto.proxy import Proxy
-from zytto.shared import Blocked, Collector, split_safe
+from zytto.check import Blocked
+from zytto.collect import Collector
+from zytto.restore import split_safe
 
 NAME = "Elena Bertolazzi"
 
@@ -32,31 +35,8 @@ class Lines:
         return [{"say": self.engine.restore(self.tail)}] if self.tail else []
 
 
-class Toy(Adapter):
-    """A client that posts {"ask": text} to /chat."""
-    name, title = "toy", "Toy"
-    headers = re.compile("(?i)authorization")
-    query = {"lang": "[a-z]{2}"}
-
-    def __init__(self, upstream):
-        self.upstream = upstream
-
-    def command(self, binary, args, url, folder, gmail=False):
-        return [binary, *args], {"TOY_URL": url}
-
-    def route(self, method, path):
-        if path == "/chat":
-            return Route("chat", self.upstream + path, model=True)
-        if path == "/hello":
-            return Route("hello", self.upstream + path)
-        if path == "/account":
-            return Route("account", self.upstream + path, check=self.no_text)
-        return None
-
-    @staticmethod
-    def no_text(body):
-        if not body.keys() <= {"plan", "device"}:  # name what is allowed: a list of what is not is never complete
-            raise Blocked("unknown field in an account call")
+class Sayings(Format):
+    """The smallest message format: {"ask": text} is answered with {"say": text}."""
 
     def mask(self, body, engine, images):
         c = Collector(engine, images)
@@ -70,7 +50,7 @@ class Toy(Adapter):
         return Lines(engine)
 
 
-class Careless(Toy):
+class Careless(Sayings):
     def mask(self, body, engine, images):
         return None
 
@@ -82,8 +62,35 @@ class Trusting(Careless):
         return [(body, k) for k in list(body)]
 
 
+class Toy(Adapter):
+    """A client that posts to /chat."""
+    name, title = "toy", "Toy"
+    headers = re.compile("(?i)authorization")
+    query = {"lang": "[a-z]{2}"}
+
+    def __init__(self, upstream, form):
+        self.upstream, self.format = upstream, form
+
+    def command(self, binary, args, url, folder, gmail=False):
+        return [binary, *args], {"TOY_URL": url}
+
+    def route(self, method, path):
+        if path == "/chat":
+            return Route("chat", self.upstream + path, self.format)
+        if path == "/hello":
+            return Route("hello", self.upstream + path)
+        if path == "/account":
+            return Route("account", self.upstream + path, check=self.no_text)
+        return None
+
+    @staticmethod
+    def no_text(body):
+        if not body.keys() <= {"plan", "device"}:  # name what is allowed: a list of what is not is never complete
+            raise Blocked("unknown field in an account call")
+
+
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
-    async def start(self, kind=Toy):
+    async def start(self, form=Sayings):
         self.engine, self.seen, self.mode = Engine([], b"k" * 32), [], "plain"
         self.addCleanup(self.engine.pool.shutdown)
         self.engine.hide_always({NAME: "PERSON"})
@@ -96,7 +103,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.log = Path(folder.name, "log")
-        self.proxy = Proxy(self.engine, kind(f"http://127.0.0.1:{up.addresses[0][1]}"), log=self.log)
+        self.proxy = Proxy(self.engine, Toy(f"http://127.0.0.1:{up.addresses[0][1]}", form()), log=self.log)
         self.url = await self.proxy.start()
         self.addAsyncCleanup(self.proxy.stop)
         self.http = aiohttp.ClientSession()

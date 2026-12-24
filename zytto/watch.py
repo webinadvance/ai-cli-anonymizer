@@ -19,8 +19,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from . import WINDOWS, system
-from .engine import STATE
+from . import STATE, WINDOWS, system
+
 from .policy import PLACEHOLDER
 
 IN_USE = ".in-use"

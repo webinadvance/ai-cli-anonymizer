@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from zytto.adapters import claude
-from zytto import WINDOWS, cli, files, privacy, scan, system
-from zytto.adapters.claude import restore_input
+from zytto import WINDOWS, check, cli, files, scan, system
+from zytto.restore import restore_input
 from zytto.engine import Engine, SpanCache, load_key
 
 
@@ -35,7 +35,7 @@ class RobustnessTests(unittest.TestCase):
                 engine, start = Engine([], b"k" * 32), time.monotonic()
                 for _ in range(2):
                     sent = engine.anonymize_many([(text, False)], (), {text})[0]
-                    privacy.leaks(engine, sent)
+                    check.leaks(engine, sent)
                 self.assertLess(time.monotonic() - start, 5)  # each took between 10 seconds and minutes
                 self.assertEqual(engine.restore(sent), text)
 
@@ -133,8 +133,8 @@ class RobustnessTests(unittest.TestCase):
         engine = Engine([], b"k" * 32)
         for block in ({"type": "tool_use", "id": "a", "name": "t", "input": {"type": "thinking", "x": "a@example.test"}},
                       {"functionCall": {"name": "t", "args": {"type": "fallback", "x": "a@example.test"}}}):
-            with self.assertRaises(privacy.ResidualData):
-                privacy.verify({"messages": [{"content": [block]}]}, engine)
+            with self.assertRaises(check.ResidualData):
+                check.verify({"messages": [{"content": [block]}]}, engine)
 
     def test_folder_guessed_before_a_masked_absolute_path(self):
         engine = Engine([], b"k" * 32)

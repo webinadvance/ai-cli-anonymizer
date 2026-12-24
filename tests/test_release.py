@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from zytto import cli, scan
+from zytto import scan
 from zytto.adapters import agy, claude
 from zytto.engine import Engine
 from bench import corpus, e2e, requests
@@ -74,10 +74,10 @@ class ReleaseTests(TestCase):
         for next_part in [{"functionCall":{"name":"read_file","args":{}}}, {"thought":True,"text":"next"}]:
             for raw, expected in [("Review API", "Review API"), ("Hi "+tag, "Hi Example")]:
                 for cut in range(len(raw)+1):
-                    tails, replies, parts = {}, {}, []
+                    stream, parts = agy.ADAPTER.format.stream(self.engine), []
                     for chunk in [[{"text":raw[:cut]}], [{"text":raw[cut:]},next_part]]:
                         candidate = {"content":{"parts":chunk}}
-                        agy.restore({"candidates":[candidate]}, self.engine, tails, replies)
+                        stream.feed({"candidates":[candidate]})
                         parts.extend(candidate["content"]["parts"])
                     self.assertEqual(parts[-1], next_part)
                     self.assertEqual("".join(p["text"] for p in parts[:-1]), expected)

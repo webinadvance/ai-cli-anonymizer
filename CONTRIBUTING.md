@@ -26,14 +26,22 @@ This is enough for most changes. It needs no account and doesn't download the tw
 
 ## Add a client
 
-One file is enough: `zytto/adapters/NAME.py` makes `zytto NAME` work.
+`zytto/adapters/NAME.py` makes `zytto NAME` work. Nothing else in the program has to change.
 
-1. Derive a class from `Adapter` in `zytto/adapters/__init__.py`, which explains every part, and end the file with `ADAPTER = YourClass()`. The smallest working example is `Toy` in `tests/test_adapters.py`.
-2. Hand every text of a request to a `Collector`. Raise `Blocked` for anything you don't recognize, so that nothing leaves unchecked.
+1. Derive a class from `Adapter` in `zytto/adapters/__init__.py`, which explains every part, and end the file with `ADAPTER = YourClass()`.
+2. Set `format` to the message format that the client speaks, and tell it the names of the client's tools: `Anthropic(Notes("..."), Tools({"read": "Read"}))`. A tool you don't name gets no real values. The example is `Other` in `tests/test_formats.py`.
 3. In `check`, refuse arguments and settings that would lead around the proxy, such as another provider or a remote session.
 4. Add the client to `THROUGH` in `tests/test_connectors.py`. The tests fail until it is there and masks like the others.
 
-An adapter can't send anything itself. The proxy refuses addresses it doesn't name and checks each request again before sending it. That second check knows patterns and values already found, but **not a new name in a field the adapter forgot**, so step 2 matters most.
+## Add a provider
+
+A provider with a message format of its own needs one more file, `zytto/formats/NAME.py`, with a class derived from `Format` in `zytto/formats/__init__.py`. The smallest working example is `Sayings` in `tests/test_adapters.py`.
+
+1. In `mask`, hand every text of a request to a `Collector`. Raise `Blocked` for anything you don't recognize, so that nothing leaves unchecked.
+2. In `restore` and `stream`, put the real values back. `split_safe` tells how much of a streamed text can be shown without cutting a placeholder in two.
+3. Leave `protocol` empty at first: then the last check looks at everything. Name there only what it must pass over, such as text that the provider has signed.
+
+Adapters and formats can't send anything themselves. The proxy refuses addresses the adapter doesn't name and checks each request again before sending it. That second check knows patterns and values already found, but **not a new name in a field the format forgot**, so `mask` matters most.
 
 ## Before you open a pull request
 

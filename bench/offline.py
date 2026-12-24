@@ -193,7 +193,7 @@ def main():
     url = provider(seen)
     # In the home folder, so that its name must be masked and put back in every path.
     # No random folder name: it can look like a password, and shells never get those.
-    top = Path.home() / "Zytto Offline Test"
+    top = Path.home() / f"Zytto Offline Test {client}"  # so that the clients can be tested side by side
     top.mkdir()
     try:
         state = top / "state"

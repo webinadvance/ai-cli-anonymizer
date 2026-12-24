@@ -1,4 +1,4 @@
-import asyncio, json, random, re, shutil, subprocess, sys, tempfile, time, unittest
+import asyncio, json, random, re, shutil, subprocess, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -6,8 +6,9 @@ import aiohttp
 from aiohttp import web
 
 from zytto import approve, privacy
+from zytto.policy import PLACEHOLDER
 from bench.through import agy_request, anonymize_request, claude_at
-from zytto.adapters.claude import restore_input
+from zytto.restore import restore_input
 from zytto.engine import Engine
 from zytto.proxy import Proxy
 from zytto.spans import Span
@@ -80,7 +81,7 @@ class ApproveTests(unittest.TestCase):
             if rnd.random() < .5:
                 text = " ".join(text[i:i + 4] for i in range(0, 27, 4))
             out = json.dumps(anonymize_request(screen(f"Beneficiario IBAN {text} Importo 610,00"), self.e)["messages"][1])
-            clean = re.sub(r"[^A-Z0-9]", "", privacy.PLACEHOLDER.sub("|", out).upper())
+            clean = re.sub(r"[^A-Z0-9]", "", PLACEHOLDER.sub("|", out).upper())
             self.assertFalse([IBAN[i:i + 6] for i in range(22) if IBAN[i:i + 6] in clean], (text, out))
             self.assertIn("610,00", out)
         for text in (IBAN[:16], IBAN[8:21], "FuIvio Zanotte1li", "Fulvio Zanottel1i"):
@@ -137,7 +138,7 @@ class ApproveTests(unittest.TestCase):
         def call(server, tool, **arguments):
             args = {"ServerName": server, "ToolName": tool, "Arguments": arguments}
             obj = {"response": {"candidates": [{"content": {"parts": [{"functionCall": {"name": "call_mcp_tool", "args": args}}]}}]}}
-            agy.restore(obj, self.e)
+            agy.ADAPTER.format.restore(obj, self.e)
             return obj["response"]["candidates"][0]["content"]["parts"][0]["functionCall"]["args"]
         shown = call("computer-use-linux", "type_text", text=self.tag, window_id=16)
         self.assertEqual(shown["Arguments"]["text"], IBAN)
@@ -161,10 +162,9 @@ class ApproveTests(unittest.TestCase):
         self.e.approve = lambda call: call.get("window_id") == 91000000000001
         self.assertEqual(restore_input(self.e, TYPE, {"text": self.tag, "window_id": tag})["text"], IBAN)
         args = {"ServerName": "computer-use-linux", "ToolName": "get_app_state", "Arguments": {"window_id": tag}}
-        self.assertEqual(agy._restore_call(self.e, "call_mcp_tool", args)["Arguments"]["window_id"], 91000000000001)
+        self.assertEqual(agy.ADAPTER.format.tools.restore(self.e, "call_mcp_tool", args)["Arguments"]["window_id"], 91000000000001)
 
     def test_agy_call_ids_stay_paired(self):
-        from zytto.adapters import agy
         self.e.hide_always({"10000000000000000017": "PHONE"})
         body = {"contents": [{"role": "user", "parts": [{"functionResponse": {
             "id": "call_10000000000000000017", "name": "x", "response": {"id": "10000000000000000017"}}}]}]}
@@ -195,7 +195,7 @@ class ApproveTests(unittest.TestCase):
     def test_agy_home_paths_are_expanded(self):
         from zytto.adapters import agy
         tag = self.e._tag("ID", "~/Documents/x")
-        shown = agy._restore_call(self.e, "read_file", {"Path": tag + ".pdf"})
+        shown = agy.ADAPTER.format.tools.restore(self.e, "read_file", {"Path": tag + ".pdf"})
         self.assertEqual(shown, {"Path": str(Path.home() / "Documents/x.pdf")})
         body = {"contents": [{"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": shown}}]}]}
         agy_request(body, self.e)
@@ -213,7 +213,7 @@ class ApproveTests(unittest.TestCase):
 
     def test_values_read_on_screen_need_the_window_too(self):
         body = anonymize_request(screen("mail a.b@prova.test"), self.e)
-        tag = privacy.PLACEHOLDER.search(json.dumps(body["messages"][1]))[0]
+        tag = PLACEHOLDER.search(json.dumps(body["messages"][1]))[0]
         self.assertIn(tag, self.e.given_by["computer-use-linux"])
         self.yes = False
         self.assertEqual(restore_input(self.e, TYPE, {"text": tag})["text"], tag)

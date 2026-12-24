@@ -27,8 +27,8 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import MODELS, WINDOWS, rules, privacy, system
-from .engine import STATE, Engine, load_key
+from . import MODELS, STATE, WINDOWS, privacy, rules, system
+from .engine import Engine, load_key
 from .files import Unreadable, ocr, pdf_text
 from .policy import _DOCUMENT, CANON, COMMON, PLACEHOLDER, filter_spans, is_weak
 from .spans import grow_to_word, merge

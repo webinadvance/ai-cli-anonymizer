@@ -1,5 +1,4 @@
 """Proxy checks with fake detectors and a fake provider on localhost."""
-import asyncio
 import copy
 import json
 import os
@@ -14,9 +13,12 @@ import aiohttp
 from aiohttp import web
 
 from bench.through import anonymize_request, claude_at
-from zytto.adapters.claude import ADAPTER, NOTE, Blocked, StreamRestorer, restore_input, split_safe
+from zytto.adapters import claude
+from zytto.adapters.claude import ADAPTER, NOTE
+from zytto.check import Blocked
 from zytto.engine import Engine, SpanCache, chunks, load_key
 from zytto.proxy import Proxy
+from zytto.restore import restore_input, split_safe
 from zytto.spans import Span
 
 
@@ -320,7 +322,7 @@ class ReplyTests(unittest.TestCase):
     def test_structured_output_stays_valid_json(self):
         e = engine()
         tag = e._tag("SECRET", 'a\\z"9kk')
-        r = StreamRestorer(e, as_json=True)
+        r = claude.ADAPTER.format.stream(e, as_json=True)
         r.feed({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
         out = r.feed({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": f'{{"a": "{tag}"}}'}})
         json.loads(out[0]["delta"]["text"])
@@ -344,7 +346,7 @@ class ReplyTests(unittest.TestCase):
     def stream(self, block, deltas):
         events = [{"type": "content_block_start", "index": 0, "content_block": block}]
         events += [{"type": "content_block_delta", "index": 0, "delta": d} for d in deltas]
-        r = StreamRestorer(self.e)
+        r = claude.ADAPTER.format.stream(self.e)
         return [out for ev in events + [{"type": "content_block_stop", "index": 0}] for out in r.feed(ev)]
 
     def test_text_split_at_every_point(self):
@@ -393,7 +395,7 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
             r = web.StreamResponse(headers={"Content-Type": "text/event-stream", "request-id": "r1"})
             await r.prepare(req)
             newline = b"\r\n" if body["model"] == "crlf" else b"\n"
-            raw = b"".join(map(ADAPTER.event, [
+            raw = b"".join(map(ADAPTER.format.event, [
                 {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
                 {"type": "ping"},
                 {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": said + " è"}},

@@ -5,7 +5,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from zytto import rules, scan, watch
-from zytto.adapters import agy
 from bench.through import agy_request, anonymize_request
 from zytto.engine import Engine
 from bench import corpus

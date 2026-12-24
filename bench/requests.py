@@ -4,11 +4,10 @@ from dataclasses import replace
 from statistics import median
 from time import perf_counter
 
-from zytto.adapters import agy
 from bench.through import agy_request, anonymize_request
 from zytto.detectors import Rizzo, Gliner
 from zytto.engine import Engine
-from zytto.privacy import path_stems
+from zytto.paths import path_stems
 from zytto.policy import PLACEHOLDER
 from zytto.spans import Span
 from bench import corpus, run

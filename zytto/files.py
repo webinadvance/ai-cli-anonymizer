@@ -116,7 +116,10 @@ def to_text(block: dict) -> str:
     if source.get("type") != "base64":
         return f"[{kind} withheld by the local anonymizer: it is not included in the request]"
     try:
-        data = base64.b64decode(source["data"], validate=False)
+        data = base64.b64decode(source.get("data"), validate=False)
+    except (TypeError, ValueError):  # refusing it would stop the session for good: the client sends it again every time
+        return f"[{kind} withheld by the local anonymizer: its data is damaged]"
+    try:
         key = hashlib.sha256(data).digest()
         with _done_lock:
             text = _done.get(key)

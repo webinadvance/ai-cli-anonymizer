@@ -19,9 +19,8 @@ from bench.through import anonymize_request
 from zytto.detectors import Gliner, Rizzo
 from zytto.engine import Engine
 from zytto.policy import COMMON, PLACEHOLDER, filter_spans
-from zytto.privacy import ResidualData
+from zytto.check import Blocked, ResidualData
 from zytto.scan import candidates
-from zytto.shared import Blocked
 from zytto.spans import merge
 
 KINDS = {
