@@ -47,7 +47,7 @@ Adapters and formats can't send anything themselves. The proxy refuses addresses
 
 - Run the unit tests.
 - **Bug fixes** come with a test that fails without the fix.
-- **Changes to masking** need a test for both directions: what is sent out, and what is restored on the computer. Also run `uv run python -m bench.requests`.
+- **Changes to masking** need a test for both directions: what is sent out, and what is restored on the computer. Also run `uv run python -m bench.requests`, and `uv run --group bench python -m bench.report`, which updates the published results.
 - **Changes to streaming** need tests with split and repeated chunks.
 - Tests must not need a paid account or a real provider.
 - Claude Code and Antigravity CLI must mask, ask and restore in the same way. `tests/test_connectors.py` checks this.

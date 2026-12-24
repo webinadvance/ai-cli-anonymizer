@@ -90,16 +90,49 @@ More in the [guide](https://github.com/webinadvance/zytto/blob/main/GUIDE.md), i
 
 ## How much it catches
 
-Private values in 300 public test documents that were not written for this tool:
+<!-- results -->
+Version 0.3.0b8, 2026-12-24, on invented people only. Repeat it yourself: `uv run --group bench python -m bench.report`
 
-| Documents | Masked by itself | Masked or asked | Got through |
-|---|---|---|---|
-| Italian, finance | 83% | **90%** | 10% |
-| English, mixed | 97% | **98%** | 2% |
-| English, finance | 92% | **94%** | 6% |
-| **All 1,243 values** | 91% | **94%** | 6% |
+**Working sessions**: 336 requests of Claude Code and agy with prompts, CSV, logs, SQL, `.env`, diffs and mails. 2,113 private values:
 
-"Asked" counts what the review window offers to hide, one or two questions per document, so it needs your yes. The rest got through. How this is counted, and how to repeat it, is in the [guide](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#how-much-it-catches).
+| Kind | Values | Masked by itself | | Masked or asked | Got through |
+|---|---|---|---|---|---|
+| Companies | 139 | `███████████████████░` | 97.8% | 99.2% | 1 |
+| Addresses | 159 | `███████████████████░` | 99.3% | 99.3% | 1 |
+| Names | 735 | `███████████████████░` | 99.7% | 99.7% | 2 |
+| Other ID numbers | 36 | `████████████████████` | 100% | 100% | 0 |
+| Cards | 62 | `████████████████████` | 100% | 100% | 0 |
+| Phones | 221 | `████████████████████` | 100% | 100% | 0 |
+| Passwords and keys | 147 | `████████████████████` | 100% | 100% | 0 |
+| Emails | 249 | `████████████████████` | 100% | 100% | 0 |
+| User names | 99 | `████████████████████` | 100% | 100% | 0 |
+| VAT numbers | 57 | `████████████████████` | 100% | 100% | 0 |
+| IBANs | 102 | `████████████████████` | 100% | 100% | 0 |
+| Italian tax codes | 15 | `████████████████████` | 100% | 100% | 0 |
+| Birth dates | 89 | `████████████████████` | 100% | 100% | 0 |
+| IP addresses | 3 | `████████████████████` | 100% | 100% | 0 |
+| **All** | **2,113** | `███████████████████░` | **99.7%** | **99.8%** | **4** |
+
+**Documents written by others**: 300 from public test sets. This is the better guide to what your own documents would give, because the kinds of files above are ours and the detection was improved on them, with other people:
+
+| Documents | Values | Masked by itself | | Masked or asked |
+|---|---|---|---|---|
+| Italian, finance | 430 | `█████████████████░░░` | 86.7% | 94.6% |
+| English, finance | 409 | `██████████████████░░` | 92.1% | 97.5% |
+| English, mixed | 382 | `███████████████████░` | 96.0% | 98.6% |
+| **All** | 1,221 | `██████████████████░░` | **91.4%** | **96.8%** |
+
+**Speed** (Linux x86_64, 24 threads, no GPU): a turn waits 238 ms more, 95% of them less than 535 ms. A new file of 10,000 characters takes 4.1 s, a request already seen 1.1 ms.
+
+**False alarms**: 43 in 152 KB of ordinary source code. File paths are hidden on purpose and not counted.
+
+| Version | Sessions, by itself | Sessions, got through | Public documents, by itself | False alarms in code |
+|---|---|---|---|---|
+| 0.3.0b8 | 99.7% | 4 of 2,113 | 91.4% | 43 |
+| 0.3.0b7 | 94.1% | 96 of 2,113 | 90.9% | 43 |
+
+"Asked" counts what the review window offers to hide, so it needs your yes. [Every value that got through](https://github.com/webinadvance/zytto/blob/main/bench/published/leaks.md) is listed, and the [guide](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#how-much-it-catches) says how this is counted.
+<!-- /results -->
 
 ## Limits
 

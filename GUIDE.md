@@ -96,23 +96,71 @@ State lives in `zytto/state` in the data folder. Models live beside it in `zytto
 
 ## How much it catches
 
+The results are on the [front page](README.md#how-much-it-catches), and `bench/published` holds them for every version, with a list of what got through. These are the details.
+
+<!-- results -->
+Public documents, by kind and by part:
+
 | Kind | Values | Rizzo | GLiNER2 | Rules | All | Asked |
 |---|---|---|---|---|---|---|
-| Names | 456 | 85% | 86% | 0% | 93% | 97% |
-| Companies | 292 | 37% | 67% | 0% | 78% | 87% |
-| Addresses | 202 | 87% | 92% | 1% | 97% | 97% |
-| Phones and emails | 136 | 96% | 51% | 60% | 97% | 97% |
-| Birth dates | 29 | 0% | 100% | 0% | 100% | 100% |
-| Bank data | 68 | 87% | 99% | 22% | 99% | 100% |
-| Documents | 29 | 90% | 69% | 3% | 90% | 97% |
-| Passwords and keys | 31 | 3% | 71% | 52% | 87% | 87% |
-| **Total** | 1243 | 71% | 79% | 9% | 91% | 94% |
+| Names | 438 | 83.3% | 84.9% | 8.9% | 92.9% | 95.8% |
+| Companies | 311 | 38.9% | 71.3% | 12.5% | 82.6% | 96.1% |
+| Addresses | 186 | 87.6% | 90.8% | 1.0% | 96.2% | 98.3% |
+| Phones and emails | 141 | 99.2% | 39.0% | 78.0% | 100% | 100% |
+| Birth dates | 35 | 0.0% | 100% | 0.0% | 100% | 100% |
+| Bank data | 40 | 75.0% | 95.0% | 22.5% | 97.5% | 100% |
+| User names | 18 | 50.0% | 61.1% | 27.7% | 72.2% | 94.4% |
+| Documents | 24 | 75.0% | 66.6% | 37.5% | 83.3% | 87.5% |
+| Passwords and keys | 28 | 3.5% | 71.4% | 50.0% | 92.8% | 96.4% |
+| **Total** | 1221 | 69.3% | 76.8% | 18.5% | 91.4% | 96.8% |
+
+Working sessions, by what was sent, the worst first:
+
+| Sent | Values | By itself | Asked | Got through |
+|---|---|---|---|---|
+| `file_list` | 80 | 97.5% | 97.5% | 2 |
+| `invoice` | 63 | 96.8% | 98.4% | 1 |
+| `chat_it` | 218 | 99.5% | 99.5% | 1 |
+| `ticket` | 66 | 98.4% | 100% | 0 |
+| `yaml_config` | 48 | 100% | 100% | 0 |
+| `chat_en` | 200 | 100% | 100% | 0 |
+| `html_page` | 45 | 100% | 100% | 0 |
+| `meeting_notes` | 80 | 100% | 100% | 0 |
+| `json_api` | 63 | 100% | 100% | 0 |
+| `escaped_json` | 72 | 100% | 100% | 0 |
+| `git_diff` | 72 | 100% | 100% | 0 |
+| `csv_file` | 392 | 100% | 100% | 0 |
+| `medical` | 60 | 100% | 100% | 0 |
+| `psql_table` | 56 | 100% | 100% | 0 |
+| `code_fixture` | 64 | 100% | 100% | 0 |
+| `mail_thread` | 112 | 100% | 100% | 0 |
+| `whatsapp` | 40 | 100% | 100% | 0 |
+| `traceback` | 45 | 100% | 100% | 0 |
+| `env_file` | 70 | 100% | 100% | 0 |
+| `sql_dump` | 180 | 100% | 100% | 0 |
+| `grep_output` | 66 | 100% | 100% | 0 |
+| `app_log` | 21 | 100% | 100% | 0 |
+<!-- /results -->
 
 Rizzo and GLiNER2 are the two models, each alone. "All" is everything together without questions. "Asked" adds the values that the review window offers to hide, as if you accepted all of them.
 
 A value counts as caught only if every letter and digit of it is hidden. Dates, times, amounts, places on their own and internal customer numbers stay visible on purpose, so they do not count. An address counts up to its first comma, a name without its title. Templates such as `[Recipient Name]` and stand-ins such as John Doe are left out.
 
-The documents are the first 100 with private data, after a fixed shuffle, from the test sets of [Gretel finance](https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual) (Italian and English) and [NVIDIA Nemotron-PII](https://huggingface.co/datasets/nvidia/Nemotron-PII). All of it is synthetic. A document that Zytto refuses to send counts as hidden. Your documents can give other results. `bench/public.py` measures any set of documents in the format described at its top. The exact selection used here is not published, so your numbers will differ a little.
+**Sessions** are whole conversations that `bench/sessions.py` invents: 20 kinds of files and command output, and prompts typed in a hurry, about people from six countries. They are closer to daily work, but the same people wrote them and the tool, so the numbers are higher.
+
+**Public documents** were not written for this tool: 100 with private data, picked by a fixed shuffle, from each test set of [Gretel finance](https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual) (Italian and English) and [NVIDIA Nemotron-PII](https://huggingface.co/datasets/nvidia/Nemotron-PII). All of it is synthetic. Some of what counts as missed there is a role such as "Il Licenziante".
+
+A request that Zytto refuses to send is left out of the sessions and counts as hidden in the public documents. Your documents can give other results.
+
+To repeat everything (about 10 minutes, 160 MB to download the first time):
+
+```sh
+uv sync --locked --python 3.12 --group bench
+uv run zytto setup
+uv run --group bench python -m bench.report --print
+```
+
+Without `--print` it writes the results into the README, this guide and `bench/published`. Do that before a push that changes what is masked. The same version gives the same numbers, except for speed. When you improve the detection, look at other people and documents than the published ones: `uv run --group bench python -m bench.sessions --seed 1 --json leaks.json`.
 
 ## Optional integrations
 
@@ -154,7 +202,9 @@ uv run python -m bench.offline
 
 The unit tests also need Poppler and Tesseract, which `zytto setup --documents` can install.
 
-`bench.offline` runs the installed Claude Code (`claude`) or Antigravity CLI (`agy`, `agy-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ZYTTO_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models and `bench.offline` for releases and on request.
+`bench.offline` runs the installed Claude Code (`claude`) or Antigravity CLI (`agy`, `agy-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ZYTTO_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models, `bench.offline` and `bench.report` for releases and on request.
+
+Every push to `main` that passes the tests becomes a release on GitHub and PyPI, so `zytto update` finds it. `.github/next_version.py` counts the number up from the last tag. To begin another series, such as 0.4, write its first version in `pyproject.toml`. If GitHub had no computer for a test, run the failed job again and the release follows.
 
 The request benchmark checks both adapters locally. It covers 27 original cases and 200 template variations. It checks full reconstruction and reports extra masking, including a known Italian nickname false positive. This is a regression suite, not an estimate of real-world accuracy. The unit tests in CI download only OCR data and fzf. The optional `bench.e2e` harness runs live Claude sessions and may incur costs.
 

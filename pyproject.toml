@@ -38,6 +38,10 @@ Releases = "https://github.com/webinadvance/zytto/releases"
 requires = ["uv_build>=0.14,<0.15"]
 build-backend = "uv_build"
 
+# Only for bench.sessions and bench.report. Exact, so that the published results can be repeated.
+[dependency-groups]
+bench = ["faker==40.83.0", "pyarrow==27.0.0"]
+
 [tool.uv.build-backend]
 module-name = "zytto"
 module-root = ""
