@@ -10,6 +10,8 @@ Beta: it finds most private data, [not all of it](https://github.com/webinadvanc
 [![Tests](https://github.com/webinadvance/zytto/actions/workflows/test.yml/badge.svg)](https://github.com/webinadvance/zytto/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/webinadvance/zytto/blob/main/LICENSE)
 
+<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/how-it-works.gif" width="820" alt="Cartoon: a developer uses Claude Code as usual. A robot on their computer replaces a name, phone and password with placeholders. The AI cloud sees placeholders, and the reply comes back with the real name.">
+
 </div>
 
 ## Contents
@@ -91,18 +93,6 @@ zytto claude --zytto-log
 
 Both clients work as usual, except for [a few features](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
 
-<div align="center">
-
-<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/how-it-works.gif" width="820" alt="Cartoon: a developer uses Claude Code as usual. A robot on their computer replaces a name, phone and password with placeholders. The AI cloud sees placeholders, and the reply comes back with the real name.">
-
-</div>
-
-| Your file | What the AI sees |
-|---|---|
-| `John Smith` | `PERSON_5a276416` |
-| `john.smith@example.com` | `EMAIL_3d0aba2b` |
-| `Blue-Harbor-42` | `SECRET_5afe6711` |
-
 ## How it works
 
 <div align="center">
@@ -110,6 +100,32 @@ Both clients work as usual, except for [a few features](https://github.com/webin
 <img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/infographic.png" width="820" alt="The way of a request, in nine steps. On your computer: 1. Claude Code or Antigravity CLI sends John Smith. 2. Zytto, a local proxy in Python and aiohttp on 127.0.0.1, catches it. 3. Tesseract OCR and Poppler turn images and PDFs into text. 4. Fixed rules, Rizzo 0.3B on ONNX Runtime and GLiNER2 on PyTorch look for private data. 5. In doubt, a window asks you. 6. John Smith becomes PERSON_5a276416, made with HMAC-SHA256 and a local key. 7. If a known private value is still in there, nothing is sent. Then: 8. The AI sees placeholders. 9. Back on your computer, you see John Smith again.">
 
 </div>
+
+### One real request
+
+You ask why John Smith can't log in, and Claude Code reads `users.csv`. This is what it wanted to send (`-`) and what left the computer (`+`), run with invented data:
+
+```diff
+ {"model": "claude-opus-5-6", "messages": [
+   {"role": "user",
+-   "content": "Why can't John Smith log in?"},
++   "content": "Why can't PERSON_7e4ee2b2 log in?"},
+   {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_01", "name": "Read", "input": {"file_path": "users.csv"}}]},
+   {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01",
+-   "content": "name,email,phone,password\nJohn Smith,john.smith@example.com,+1 415 555 0132,Blue-Harbor-42"}]}]}
++   "content": "name,email,phone,password\nPERSON_7e4ee2b2,EMAIL_dd7b9fe4,PHONE_5e253848,SECRET_dff878e5"}]}]}
+```
+
+The answer takes the same way back:
+
+```diff
+- PERSON_7e4ee2b2's account uses EMAIL_dd7b9fe4
++ John Smith's account uses john.smith@example.com
+```
+
+- **Placeholder** = kind + the first 8 hex digits of `HMAC-SHA256(key, value)`. The key is random, is made on your computer and stays there. The same value always gets the same placeholder, so the AI can still tell people apart and follow them through files.
+- **Before anything leaves**, a second check reads the finished JSON again. If a known private value is still in it, the request is not sent.
+- **Check it yourself**: `zytto claude --zytto-log` in one terminal, `zytto watch` in another.
 
 ## Images and PDFs stay on your computer
 
