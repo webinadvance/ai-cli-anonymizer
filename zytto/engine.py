@@ -85,6 +85,9 @@ class SpanCache:
         self.db.commit()
 
 
+ESCAPED = r"(?<=%[0-9A-Fa-f]{2})"  # in a link, the letters and digits of %2F do not belong to the word after it
+
+
 def chunks(text: str) -> list[tuple[int, str]]:
     """Cut after lines picked by their own content, so that a change in one place leaves the
     other parts, and their cached results, as they were."""
@@ -268,10 +271,10 @@ class Engine:
             # Long secrets also match inside longer words, such as KEY_backup.
             if value in self.secrets and len(value) >= 8:
                 return re.escape(value)
-            return rf"(?<![^\W_])(?:{forms or re.escape(value)})(?![^\W_])"
+            return rf"(?:(?<![^\W_])|{ESCAPED})(?:{forms or re.escape(value)})(?![^\W_])"
         # What the user picked is also found next to digits and in ProfRossi2024.pdf, but not inside another word.
         words = "(?i:" + r"\s+".join(re.escape(w) for w in value.split()) + ")" + (f"|{forms}" if forms else "")
-        before = r"(?<!\d)" if value[0].isdigit() else r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
+        before = rf"(?:(?<!\d)|{ESCAPED})" if value[0].isdigit() else rf"(?:(?<![^\W\d_])|{ESCAPED}|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
         after = r"(?!\d)" if value[-1].isdigit() else r"(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ]))"
         return rf"{before}(?:{words}){after}"
 
@@ -411,7 +414,7 @@ class Engine:
             chosen_groups, other = {}, []
             for w in words:
                 if w.casefold() in self.chosen and not self._is_name(w) and not any(c.isspace() for c in w) and w.isascii():
-                    before = r"(?<!\d)" if w[0].isdigit() else r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
+                    before = rf"(?:(?<!\d)|{ESCAPED})" if w[0].isdigit() else rf"(?:(?<![^\W\d_])|{ESCAPED}|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])|(?<=[A-ZÀ-Þ])(?=[A-ZÀ-Þ][a-zà-ÿ]))"
                     after = r"(?!\d)" if w[-1].isdigit() else r"(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ]))"
                     chosen_groups.setdefault((before, after), []).append(w.lower())
                 else:
@@ -419,7 +422,7 @@ class Engine:
             branches = other + [f"{b}(?i:{privacy.trie_regex(vals)}){a}" for (b, a), vals in chosen_groups.items()]
             if self.handles:
                 htrie = privacy.trie_regex(sorted(self.handles, key=len, reverse=True))
-                branches.append(rf"(?<=[/@])(?:{htrie})(?![\w-])|(?<![\w-])(?:{htrie})(?=/)")
+                branches.append(rf"(?:(?<=[/@])|(?<=%2[Ff])|(?<=%40))(?:{htrie})(?![\w-])|(?:(?<![\w-])|{ESCAPED})(?:{htrie})(?=/|%2[Ff])")
             self._strong_rx = re.compile("|".join(branches))
         if self.strong:
             tags = standalone_tags(text, self.by_tag)

@@ -2,7 +2,7 @@
 
 Show outgoing model JSON and highlight placeholders. Start a logged session in
 another terminal with zytto claude --zytto-log or zytto agy --zytto-log.
---history  Replay older sessions too.
+--history  Replay all sessions that are still logged. A new one deletes those that have ended.
 --clear    Delete existing logs across all sessions before watching.
 Logs are plaintext. Headers, account bodies and traffic outside the proxy are excluded.
 """
@@ -11,13 +11,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import tempfile
 import time
 from collections import Counter
 from pathlib import Path
 
+from . import WINDOWS, system
 from .engine import STATE
 from .policy import PLACEHOLDER
 
+IN_USE = ".in-use"
 UP, DOWN, DIM, OFF = "\033[1;33m", "\033[1;36m", "\033[2m", "\033[0m"
 TAG, SECRET, EXAMPLE, FILE = "\033[1;30;102m", "\033[1;97;41m", "\033[1;35m", "\033[1;36m"
 NOTICES = re.compile(r"\[(?:Text of the (?:PDF|image), extracted locally|(?:PDF|image)[^\]]{0,80}withheld by the local anonymizer)[^\]]*\]")
@@ -58,8 +62,37 @@ def show_request(path):
     print(rendered)
 
 
+def _hold(folder):
+    """An open file that marks the log of a running session, or None if another session holds it. The system frees it when that ends."""
+    file = open(folder / IN_USE, "a+b")
+    try:
+        if WINDOWS:
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        file.close()
+        return None
+    return file
+
+
+def new_log(root):
+    """(folder for the requests of this session, what keeps it). Logs are plain text, so those of ended sessions are deleted."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with system.exclusive(root.with_suffix(".lock")):  # two sessions may start at the same time
+        for folder in [d for d in root.iterdir() if d.is_dir() and not d.is_symlink()]:
+            if held := _hold(folder):
+                held.close()
+                shutil.rmtree(folder, ignore_errors=True)
+        folder = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=root))
+        return folder, _hold(folder)
+
+
 def clear_logs():
-    for path in [STATE / "sessions.log", STATE / "agy.log", *(STATE / "bodies").glob("*/*")]:
+    for path in [STATE / "sessions.log", STATE / "agy.log", *(p for p in (STATE / "bodies").glob("*/*") if p.name != IN_USE)]:
         try:
             path.unlink(missing_ok=True)
         except PermissionError:  # Windows keeps a file that a running session still writes

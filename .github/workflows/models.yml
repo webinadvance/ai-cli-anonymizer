@@ -2,11 +2,6 @@
 name: Models
 on:
   workflow_dispatch:
-    inputs:
-      all_systems:
-        description: Also macOS and Windows
-        type: boolean
-        default: false
   push:
     tags: ["v*"]
 permissions:
@@ -19,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && !inputs.all_systems && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-26", "windows-2025", "windows-11-arm"]') }}
+        os: [ubuntu-24.04, macos-26, windows-2025, windows-11-arm]
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -66,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && !inputs.all_systems && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15", "macos-26", "windows-2025", "windows-11-arm"]') }}
+        os: [ubuntu-24.04, macos-15, macos-26, windows-2025, windows-11-arm]
     name: installer ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

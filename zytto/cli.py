@@ -6,7 +6,8 @@ Runs one CLI session through the local anonymizer. Doubtful values are shown to 
   --zytto-strict   also mask dates, locations, institutions and partial names in prompts and documents
   --zytto-scan     first check the documents in the folder (default: this one) and pick the values to hide
   --zytto-images   send images and PDFs as they are, unchecked (normally only their anonymized text is sent)
-  --zytto-log      keep a copy of every request with conversation content as sent, to see what the provider gets
+  --zytto-log      keep a copy of every request with conversation content as sent, to see what the provider gets;
+                   deletes the copies of earlier sessions
   --zytto-gmail    enable a configured local Gmail MCP server
   --zytto-type     restore non-secret values for typing in matching Hyprland windows (Linux)
   --zytto-preview  approve the final JSON of each model request in a local window
@@ -223,9 +224,9 @@ def main() -> int:
 
     bodies = None
     if "--zytto-log" in options:
-        (STATE / "bodies").mkdir(mode=0o700, exist_ok=True)
-        bodies = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=STATE / "bodies"))
-        say(f"requests are copied to {bodies}")
+        from .watch import new_log
+        bodies, _in_use = new_log(STATE / "bodies")  # held until the session ends
+        say(f"requests are copied to {bodies}. The logs of earlier sessions were deleted")
     if name == "agy":
         proxy = agy.AgyProxy(engine, upstream=agy.UPSTREAM, log=log, bodies=bodies)
         proxy.log(phase="starting", bodies=bodies.name if bodies else None)

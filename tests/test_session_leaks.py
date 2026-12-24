@@ -30,6 +30,17 @@ class SessionLeakTests(unittest.TestCase):
         agy.scan(body, self.e)
         return body["contents"][0]["parts"][0]["functionResponse"]["response"]
 
+    def test_known_values_in_encoded_links(self):
+        self.e.hide_always({"48213": "ID", "Bianchetti": "PERSON"})
+        self.e.handles.add("lbianchetti9")
+        self.e._strong_rx = None
+        link = "https://git.example/x?a=%2Fproj%2Fpull%2F48213%23c&b=Luca%20Bianchetti&c=%2fbianchetti&d=%2Flbianchetti9%2Fsite&e=lbianchetti9%2Fsite"
+        sent = self.claude(link, "Bash")
+        for value in ("48213", "ianchetti"):
+            self.assertNotIn(value, sent)
+        self.assertEqual(self.e.restore(sent).casefold(), link.casefold())
+        self.assertIn("148213", self.claude("order 148213 and 50%", "Bash"))  # still not inside another number
+
     def test_titles_of_windows(self):
         text = json.dumps(windows(tree=f"frame: {PAGE}"), ensure_ascii=False)
         for sent in (self.claude(text), self.claude([{"type": "text", "text": text}])[0]["text"], self.gemini({"output": text})["output"],

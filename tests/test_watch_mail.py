@@ -6,6 +6,7 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from zytto import agy, watch
 from zytto.engine import Engine
@@ -14,6 +15,26 @@ from zytto.proxy import Proxy
 
 
 class WatchTests(unittest.TestCase):
+    def test_a_new_log_deletes_those_of_ended_sessions(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d, "state/bodies")
+            before = root / "20261224-141332-old"  # written by a version without the mark
+            before.mkdir(parents=True)
+            (before / "0001.json").write_text("{}")
+            first, held = watch.new_log(root)
+            self.assertEqual(list(root.iterdir()), [first])
+            (first / "0001.json").write_text("{}")
+            second, held_too = watch.new_log(root)
+            self.assertTrue((first / "0001.json").exists())  # still running
+            with patch.object(watch, "STATE", root.parent):
+                watch.clear_logs()
+            self.assertFalse((first / "0001.json").exists())
+            held.close()
+            third, held_last = watch.new_log(root)
+            self.assertEqual(set(root.iterdir()), {second, third})
+            for file in (held_too, held_last):
+                file.close()
+
     def test_complete_repeated_json_and_parallel_sessions(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
