@@ -6,7 +6,8 @@ import aiohttp
 from aiohttp import web
 
 from zytto import approve, privacy
-from zytto.claude_api import anonymize_request, restore_input
+from bench.through import agy_request, anonymize_request, claude_at
+from zytto.adapters.claude import restore_input
 from zytto.engine import Engine
 from zytto.proxy import Proxy
 from zytto.spans import Span
@@ -132,7 +133,7 @@ class ApproveTests(unittest.TestCase):
         self.assertNotIn("4821", json.dumps(anonymize_request(body, self.e)["messages"][0]["content"][0]["input"]["n"]).split("_")[0])
 
     def test_agy_types_and_hides_again(self):
-        from zytto import agy
+        from zytto.adapters import agy
         def call(server, tool, **arguments):
             args = {"ServerName": server, "ToolName": tool, "Arguments": arguments}
             obj = {"response": {"candidates": [{"content": {"parts": [{"functionCall": {"name": "call_mcp_tool", "args": args}}]}}]}}
@@ -145,7 +146,7 @@ class ApproveTests(unittest.TestCase):
         misread = "1T" + IBAN[2:12] + "O" + IBAN[13:]
         body = {"contents": [{"role": "model", "parts": [{"functionCall": {"name": "call_mcp_tool", "args": shown}}]},
                              {"role": "user", "parts": [{"functionResponse": {"name": "call_mcp_tool", "response": {"output": f"typed {IBAN}, read {misread}"}}}]}]}
-        agy.scan(body, self.e)
+        agy_request(body, self.e)
         out = json.dumps(body)
         self.assertEqual(body["contents"][0]["parts"][0]["functionCall"]["args"]["Arguments"]["text"], self.tag)
         self.assertFalse([IBAN[i:i + 6] for i in range(22) if IBAN[i:i + 6] in out])
@@ -153,7 +154,7 @@ class ApproveTests(unittest.TestCase):
         self.assertEqual(call("computer-use-linux", "type_text", text=self.tag)["Arguments"]["text"], self.tag)
 
     def test_window_numbers_come_back_as_numbers(self):
-        from zytto import agy
+        from zytto.adapters import agy
         tag = self.e._tag("PHONE", "91000000000001")
         self.assertEqual(restore_input(self.e, TYPE, {"text": "x", "window_id": tag})["window_id"], 91000000000001)
         self.assertEqual(restore_input(self.e, "mcp__other__x", {"window_id": tag})["window_id"], tag)
@@ -163,11 +164,11 @@ class ApproveTests(unittest.TestCase):
         self.assertEqual(agy._restore_call(self.e, "call_mcp_tool", args)["Arguments"]["window_id"], 91000000000001)
 
     def test_agy_call_ids_stay_paired(self):
-        from zytto import agy
+        from zytto.adapters import agy
         self.e.hide_always({"10000000000000000017": "PHONE"})
         body = {"contents": [{"role": "user", "parts": [{"functionResponse": {
             "id": "call_10000000000000000017", "name": "x", "response": {"id": "10000000000000000017"}}}]}]}
-        agy.scan(body, self.e)
+        agy_request(body, self.e)
         out = body["contents"][0]["parts"][0]["functionResponse"]
         self.assertEqual(out["id"], "call_10000000000000000017")
         self.assertTrue(out["response"]["id"].startswith("PHONE_"))
@@ -192,12 +193,12 @@ class ApproveTests(unittest.TestCase):
         self.assertNotIn("Verdini", json.dumps(anonymize_request(body, e)))
 
     def test_agy_home_paths_are_expanded(self):
-        from zytto import agy
+        from zytto.adapters import agy
         tag = self.e._tag("ID", "~/Documents/x")
         shown = agy._restore_call(self.e, "read_file", {"Path": tag + ".pdf"})
         self.assertEqual(shown, {"Path": str(Path.home() / "Documents/x.pdf")})
         body = {"contents": [{"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": shown}}]}]}
-        agy.scan(body, self.e)
+        agy_request(body, self.e)
         self.assertEqual(body["contents"][0]["parts"][0]["functionCall"]["args"]["Path"], tag + ".pdf")
 
     def test_target_must_be_one_open_window(self):
@@ -255,7 +256,7 @@ class ApproveTests(unittest.TestCase):
             await runner.setup()
             site = web.TCPSite(runner, "127.0.0.1", 0)
             await site.start()
-            proxy = Proxy(self.e, upstream=f"http://127.0.0.1:{runner.addresses[0][1]}")
+            proxy = Proxy(self.e, claude_at(f"http://127.0.0.1:{runner.addresses[0][1]}"))
             url = await proxy.start()
             async with aiohttp.ClientSession() as http:
                 async with http.post(url + "/v1/messages", json={"model": "m", "messages": [{"role": "user", "content": "pay " + IBAN}]}) as r:
@@ -286,7 +287,7 @@ class HangUpTests(unittest.TestCase):
             runner = web.AppRunner(app)
             await runner.setup()
             await web.TCPSite(runner, "127.0.0.1", 0).start()
-            proxy = Proxy(Engine([], b"k" * 32), upstream=f"http://127.0.0.1:{runner.addresses[0][1]}", log=log)
+            proxy = Proxy(Engine([], b"k" * 32), claude_at(f"http://127.0.0.1:{runner.addresses[0][1]}"), log=log)
             url = await proxy.start()
             async with aiohttp.ClientSession() as http:
                 with self.assertRaises(asyncio.TimeoutError):

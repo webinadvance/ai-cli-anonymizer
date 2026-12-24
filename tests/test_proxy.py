@@ -13,10 +13,10 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from zytto.claude_api import NOTE, Blocked, StreamRestorer, anonymize_request, restore_input, split_safe
-from zytto.cli import claude_command
+from bench.through import anonymize_request, claude_at
+from zytto.adapters.claude import ADAPTER, NOTE, Blocked, StreamRestorer, restore_input, split_safe
 from zytto.engine import Engine, SpanCache, chunks, load_key
-from zytto.proxy import Proxy, sse
+from zytto.proxy import Proxy
 from zytto.spans import Span
 
 
@@ -393,7 +393,7 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
             r = web.StreamResponse(headers={"Content-Type": "text/event-stream", "request-id": "r1"})
             await r.prepare(req)
             newline = b"\r\n" if body["model"] == "crlf" else b"\n"
-            raw = b"".join(map(sse, [
+            raw = b"".join(map(ADAPTER.event, [
                 {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
                 {"type": "ping"},
                 {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": said + " è"}},
@@ -409,7 +409,7 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         await self.up.setup()
         await web.TCPSite(self.up, "127.0.0.1", 0).start()
         self.engine = engine("Elena Bertolazzi")
-        self.proxy = Proxy(self.engine, f"http://127.0.0.1:{self.up.addresses[0][1]}")
+        self.proxy = Proxy(self.engine, claude_at(f"http://127.0.0.1:{self.up.addresses[0][1]}"))
         self.url = await self.proxy.start()
         self.http = aiohttp.ClientSession()
 
@@ -485,7 +485,7 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
 class LauncherTests(unittest.TestCase):
     def test_command(self):
         with tempfile.TemporaryDirectory() as d:
-            cmd, env = claude_command("/bin/claude", ["-p", "ciao"], "http://127.0.0.1:1/s", Path(d), gmail=True)
+            cmd, env = ADAPTER.command("/bin/claude", ["-p", "ciao"], "http://127.0.0.1:1/s", Path(d), gmail=True)
             self.assertEqual(cmd[-2:], ["-p", "ciao"])
             self.assertNotIn("127.0.0.1", " ".join(cmd))
             settings = json.loads(Path(cmd[cmd.index("--settings") + 1]).read_text())
@@ -496,7 +496,7 @@ class LauncherTests(unittest.TestCase):
             self.assertNotIn("mcp__gmail-local__gmail_send_message", settings["permissions"]["deny"] + settings["permissions"]["allow"])
             self.assertEqual(cmd[1], "--mcp-config")
             with self.assertRaises(SystemExit):
-                claude_command("/bin/claude", ["--settings", "x"], "u", Path(d))
+                ADAPTER.check(["--settings", "x"], {}, set())
 
 
 if __name__ == "__main__":

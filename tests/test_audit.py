@@ -2,8 +2,10 @@
 import json, os, re, shlex, tempfile, unittest
 from unittest import mock
 
-from zytto import agy, files, policy, privacy, rules
-from zytto.claude_api import Blocked, StreamRestorer, anonymize_request, restore_input
+from zytto import files, policy, privacy, rules
+from zytto.adapters import agy
+from bench.through import agy_request, anonymize_request
+from zytto.adapters.claude import Blocked, StreamRestorer, restore_input
 from zytto.engine import Engine
 from zytto.spans import Span
 
@@ -18,7 +20,7 @@ class AuditTests(unittest.TestCase):
 
     def gemini(self, response):
         body = {"contents": [{"role": "user", "parts": [{"functionResponse": {"id": "c", "name": "x", "response": response}}]}]}
-        agy.scan(body, self.e)
+        agy_request(body, self.e)
         return body["contents"][0]["parts"][0]["functionResponse"]["response"]
 
     def test_plain_json_numbers(self):
@@ -90,7 +92,7 @@ class AuditTests(unittest.TestCase):
             self.assertNotIn("alice", restore_input(self.e, "Bash", {"command": command})["command"], command)
         self.assertIn("alice", restore_input(self.e, "Bash", {"command": f"set -e\ngrep {mail} notes.txt"})["command"])
         body = {"contents": [], "tools": [{"functionDeclarations": [{"name": "t", "parameters": {"properties": {"password": {"type": "STRING", "default": "Raven!9284"}}}}]}]}
-        agy.scan(body, self.e)
+        agy_request(body, self.e)
         self.assertNotIn("Raven", json.dumps(body))
         self.assertNotIn(482, self.gemini({"cvv": 482, "value": 482}).values())
         name = self.e._tag("PERSON", "Mario Rossi")
@@ -102,16 +104,16 @@ class AuditTests(unittest.TestCase):
         self.assertIn("Mario Rossi", restore_input(self.e, "Bash", {"command": f"grep -F '{name}' setup.sh"})["command"])
         for command in (f"bash -c 'echo {name}'", f"/bin/sh -c 'echo {name}'"):
             self.assertIn(name, restore_input(self.e, "Bash", {"command": command})["command"])
-        agy.command("agy", ["-p", "server=localhost"], "http://x")
-        agy.command("agy", ["-p", "server"], "http://x")
+        agy.ADAPTER.check(["-p", "server=localhost"], {}, set())
+        agy.ADAPTER.check(["-p", "server"], {}, set())
         for args in (["server"], ["--settings={}"], ["--model", "x", "acp"]):
             with self.assertRaises(SystemExit):
-                agy.command("agy", args, "http://x")
+                agy.ADAPTER.check(args, {}, set())
 
     def test_whole_numbers_come_back_as_numbers(self):
         schema = {"type": "object", "properties": {"account": {"type": "integer"}, "phone": {"type": "string"}}}
         anonymize_request({"messages": [{"role": "user", "content": "hi"}], "tools": [{"name": "Read", "input_schema": schema}]}, self.e)
-        agy.scan({"contents": [], "tools": [{"functionDeclarations": [{"name": "replace_file_content", "parameters": {"properties": {"account": {"type": "INTEGER"}}}}]}]}, self.e)
+        agy_request({"contents": [], "tools": [{"functionDeclarations": [{"name": "replace_file_content", "parameters": {"properties": {"account": {"type": "INTEGER"}}}}]}]}, self.e)
         tag = self.e._tag("PHONE", "3475550182")
         whole = {"account": 3475550182, "phone": "3475550182"}
         self.assertEqual(restore_input(self.e, "Read", {"account": tag, "phone": tag}), whole)
@@ -207,7 +209,7 @@ class AuditTests(unittest.TestCase):
                 body = anonymize_request(result(text), e)
             else:
                 body = {"contents": [{"role": "user", "parts": [{"functionResponse": {"id": "c", "name": "x", "response": {"output": text}}}]}]}
-                agy.scan(body, e)
+                agy_request(body, e)
             sent = json.dumps(body["messages"] if client == "claude" else body["contents"])
             for value in ("Elena", "Bertolazzi", "Ancona", "Glicini", "14/03/2026"):
                 self.assertNotIn(value, sent, client)
@@ -227,7 +229,7 @@ class AuditTests(unittest.TestCase):
             out = self.gemini({"status": "fine", "output": "hello", "inlineData": {"mimeType": "image/png", "data": ""}})
         self.assertEqual(out, {"status": "fine", "output": "hello", "text": "read text"})
         with self.assertRaises(agy.Blocked):
-            agy.scan({"contents": [{"role": "user", "parts": [{"fileData": {"fileUri": "gs://x"}}]}]}, self.e)
+            agy_request({"contents": [{"role": "user", "parts": [{"fileData": {"fileUri": "gs://x"}}]}]}, self.e)
 
     def test_network_commands(self):
         tag = self.e._tag("PERSON", "Giulia Ferrandini")

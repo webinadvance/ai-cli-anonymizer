@@ -1,0 +1,155 @@
+"""A new client needs one adapter and nothing else, and even a careless adapter cannot let private data out. Invented data only."""
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+import aiohttp
+from aiohttp import web
+
+from zytto.adapters import Adapter, Route
+from zytto.engine import Engine
+from zytto.proxy import Proxy
+from zytto.shared import Blocked, Collector, split_safe
+
+NAME = "Elena Bertolazzi"
+
+
+class Lines:
+    """The smallest stream: every event is {"say": text}."""
+
+    def __init__(self, engine):
+        self.engine, self.tail = engine, ""
+
+    def feed(self, item):
+        text = self.tail + item["say"]
+        cut = split_safe(text)
+        self.tail = text[cut:]
+        return [{"say": self.engine.restore(text[:cut])}] if cut else []
+
+    def rest(self):
+        return [{"say": self.engine.restore(self.tail)}] if self.tail else []
+
+
+class Toy(Adapter):
+    """A client that posts {"ask": text} to /chat."""
+    name, title = "toy", "Toy"
+    headers = re.compile("(?i)authorization")
+    query = {"lang": "[a-z]{2}"}
+
+    def __init__(self, upstream):
+        self.upstream = upstream
+
+    def command(self, binary, args, url, folder, gmail=False):
+        return [binary, *args], {"TOY_URL": url}
+
+    def route(self, method, path):
+        if path == "/chat":
+            return Route("chat", self.upstream + path, model=True)
+        if path == "/hello":
+            return Route("hello", self.upstream + path)
+        if path == "/account":
+            return Route("account", self.upstream + path, check=self.no_text)
+        return None
+
+    @staticmethod
+    def no_text(body):
+        if "ask" in body:
+            raise Blocked("text in an account call")
+
+    def mask(self, body, engine, images):
+        c = Collector(engine, images)
+        c.text(body, "ask")
+        c.apply()
+
+    def restore(self, reply, engine, as_json=False):
+        return {"say": engine.restore(reply["say"])}
+
+    def stream(self, engine, as_json=False):
+        return Lines(engine)
+
+
+class Careless(Toy):
+    def mask(self, body, engine, images):
+        return None
+
+
+class AdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def start(self, kind=Toy):
+        self.engine, self.seen, self.mode = Engine([], b"k" * 32), [], "plain"
+        self.addCleanup(self.engine.pool.shutdown)
+        self.engine.hide_always({NAME: "PERSON"})
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", self.provider)
+        up = web.AppRunner(app)
+        await up.setup()
+        self.addAsyncCleanup(up.cleanup)
+        await web.TCPSite(up, "127.0.0.1", 0).start()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log = Path(folder.name, "log")
+        self.proxy = Proxy(self.engine, kind(f"http://127.0.0.1:{up.addresses[0][1]}"), log=self.log)
+        self.url = await self.proxy.start()
+        self.addAsyncCleanup(self.proxy.stop)
+        self.http = aiohttp.ClientSession()
+        self.addAsyncCleanup(self.http.close)
+
+    async def provider(self, request):
+        text = await request.text()
+        self.seen.append((request.path_qs, dict(request.headers), text))
+        if self.mode == "redirect":
+            raise web.HTTPTemporaryRedirect("http://127.0.0.1:1/")
+        if self.mode == "plain" or request.path != "/chat":
+            return web.json_response({"say": json.loads(text)["ask"] if request.path == "/chat" else "hi"})
+        out = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await out.prepare(request)
+        said = json.loads(text)["ask"]
+        for i in range(0, len(said), 5):
+            await out.write(f'data: {json.dumps({"say": said[i:i + 5]})}\n\n'.encode())
+        await out.write(b"data: [DONE]\n\n")
+        return out
+
+    async def call(self, path="/chat?lang=it&who=elena", body=None, method="POST"):
+        async with self.http.request(method, self.url + path, json=body, headers={"Authorization": "t", "X-User": "elena"}, allow_redirects=False) as r:
+            return r.status, await r.text()
+
+    async def test_a_new_client_needs_only_an_adapter(self):
+        await self.start()
+        text = f"write to {NAME} and mail elena.bz@postaprova.test"
+        for self.mode in ("plain", "stream"):
+            status, reply = await self.call(body={"ask": text})
+            said = "".join(json.loads(line.removeprefix("data: "))["say"] for line in reply.splitlines() if "say" in line)
+            self.assertEqual((status, said), (200, text), self.mode)
+            path, headers, sent = self.seen[-1]
+            self.assertNotRegex(sent, "Elena|elena.bz")
+            self.assertEqual(path, "/chat?lang=it")
+            self.assertNotIn("X-User", headers)
+        self.assertIn("[DONE]", reply)
+        self.assertNotRegex(self.log.read_text(), "(?i)elena")
+
+    async def test_a_careless_adapter_cannot_leak_what_is_known(self):
+        await self.start(Careless)
+        for text in (f"write to {NAME}", "mail elena.bz@postaprova.test", "q=Elena%20Bertolazzi"):
+            status, reply = await self.call(body={"ask": text})
+            self.assertEqual(status, 400, text)
+            self.assertNotRegex(reply, "Elena|elena.bz")
+        self.assertEqual(self.seen, [])
+
+    async def test_only_named_addresses_and_checked_bodies(self):
+        await self.start()
+        self.assertEqual((await self.call("/other", {"ask": NAME}))[0], 404)
+        self.assertEqual((await self.call("/account", {"ask": NAME}))[0], 400)
+        self.assertEqual((await self.call("/account", [NAME]))[0], 400)
+        self.assertEqual((await self.call("/chat", [NAME]))[0], 400)
+        self.assertEqual(self.seen, [])
+        self.assertEqual((await self.call("/hello", {"ask": NAME}))[0], 200)
+        self.assertEqual(self.seen[-1][2], "")  # nobody checked this body, so it was left out
+        self.assertEqual((await self.call("/account", {"plan": "x"}))[0], 200)
+        self.assertEqual(json.loads(self.seen[-1][2]), {"plan": "x"})
+        self.mode = "redirect"
+        self.assertEqual((await self.call(body={"ask": "hi"}))[0], 502)
+
+
+if __name__ == "__main__":
+    unittest.main()

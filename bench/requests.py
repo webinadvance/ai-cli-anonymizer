@@ -4,8 +4,8 @@ from dataclasses import replace
 from statistics import median
 from time import perf_counter
 
-from zytto import agy
-from zytto.claude_api import anonymize_request
+from zytto.adapters import agy
+from bench.through import agy_request, anonymize_request
 from zytto.detectors import Rizzo, Gliner
 from zytto.engine import Engine
 from zytto.privacy import path_stems
@@ -49,7 +49,7 @@ def check(detectors, client):
                 sent = body["messages"][0]["content"]
             else:
                 part = {"text": doc.text}
-                agy.scan({"contents": [{"role": "user", "parts": [part]}]}, engine)
+                agy_request({"contents": [{"role": "user", "parts": [part]}]}, engine)
                 sent = part["text"]
             timings.append(1000 * (perf_counter() - start))
             result = score(doc, sent, engine)

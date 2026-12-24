@@ -3,8 +3,10 @@ import json
 import re
 import unittest
 
-from zytto import agy, privacy, rules
-from zytto.claude_api import anonymize_request, restore_input
+from zytto import privacy, rules
+from zytto.adapters import agy
+from bench.through import agy_request, anonymize_request
+from zytto.adapters.claude import restore_input
 from zytto.engine import Engine
 
 PAGE = "Clinica Aurora, i tuoi referti - Google Chrome"
@@ -28,7 +30,7 @@ class SessionLeakTests(unittest.TestCase):
 
     def gemini(self, response):
         body = {"contents": [{"role": "user", "parts": [{"functionResponse": {"id": "c", "name": "call_mcp_tool", "response": response}}]}]}
-        agy.scan(body, self.e)
+        agy_request(body, self.e)
         return body["contents"][0]["parts"][0]["functionResponse"]["response"]
 
     def test_known_values_in_encoded_links(self):
@@ -313,7 +315,7 @@ class SessionLeakTests(unittest.TestCase):
 
             def send(h):
                 body = {"contents": json.loads(json.dumps(h))}
-                agy.scan(body, engine)
+                agy_request(body, engine)
                 return [next(iter(m["parts"][0].values())) for m in body["contents"]]
             first = send(history)
             tag = self.window(first[1]["response"]["output"])["title"]

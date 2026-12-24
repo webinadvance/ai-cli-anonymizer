@@ -26,10 +26,9 @@ NAME = "Elena Bertolazzi"
 PRIVATE = ["Bertolazzi", "0182", "Glicini", "Zanotti", "47120936", "Quaglierini", *({Path.home().name} - COMMON)]
 SHELLS = {"Bash": "printf %s '{0}' > '{1}/Bash.txt'", "PowerShell": "[IO.File]::WriteAllText('{1}/PowerShell.txt', '{0}')"}
 LAUNCH = """import sys
-from zytto import agy, cli, proxy
-url = sys.argv.pop(1)
-proxy.Proxy.__init__.__defaults__ = (url, *proxy.Proxy.__init__.__defaults__[1:])
-agy.UPSTREAM = agy.AgyProxy.gemini = url
+from zytto import adapters, cli
+url, client = sys.argv.pop(1), adapters.load(sys.argv[1])
+client.upstream = client.gemini = url
 cli.run()"""
 
 

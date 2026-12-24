@@ -10,8 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+from zytto.adapters import claude
 from zytto import WINDOWS, cli, files, privacy, scan, system
-from zytto.claude_api import restore_input
+from zytto.adapters.claude import restore_input
 from zytto.engine import Engine, SpanCache, load_key
 
 
@@ -22,7 +23,7 @@ class RobustnessTests(unittest.TestCase):
         self.root = Path(tmp.name)
 
     def test_original_text_never_goes_through_a_configured_proxy(self):
-        _, env = cli.claude_command("claude", [], "http://127.0.0.1:9", self.root)
+        _, env = claude.ADAPTER.command("claude", [], "http://127.0.0.1:9", self.root)
         settings = json.loads((self.root / "settings.json").read_text())["env"]  # these win over the user's settings
         for where in (env, settings):
             for name in ("NO_PROXY", "no_proxy"):

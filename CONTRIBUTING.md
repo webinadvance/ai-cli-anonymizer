@@ -24,6 +24,17 @@ This is enough for most changes. It needs no account and doesn't download the tw
 
 [Develop and verify](GUIDE.md#develop-and-verify) in the guide explains how the code is organized and lists the benchmarks.
 
+## Add a client
+
+One file is enough: `zytto/adapters/NAME.py` makes `zytto NAME` work.
+
+1. Derive a class from `Adapter` in `zytto/adapters/__init__.py`, which explains every part, and end the file with `ADAPTER = YourClass()`. The smallest working example is `Toy` in `tests/test_adapters.py`.
+2. Hand every text of a request to a `Collector`. Raise `Blocked` for anything you don't recognize, so that nothing leaves unchecked.
+3. In `check`, refuse arguments and settings that would lead around the proxy, such as another provider or a remote session.
+4. Add the client to `THROUGH` in `tests/test_connectors.py`. The tests fail until it is there and masks like the others.
+
+An adapter can't send anything itself. The proxy refuses addresses it doesn't name and checks each request again before sending it. That second check knows patterns and values already found, but **not a new name in a field the adapter forgot**, so step 2 matters most.
+
 ## Before you open a pull request
 
 - Run the unit tests.

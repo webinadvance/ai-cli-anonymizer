@@ -1,6 +1,8 @@
+from bench.through import agy_request, anonymize_request
 from zytto import rules
 import unittest
-from zytto import agy, claude_api, privacy
+from zytto import privacy
+from zytto.adapters import agy, claude
 from zytto.engine import Engine
 from zytto.spans import Span
 
@@ -29,9 +31,9 @@ class PrivacyTests(unittest.TestCase):
     def test_final_guard_both_adapters(self):
         self.engine.hide_always({"Verdi": "PERSON"})
         with self.assertRaises(privacy.ResidualData):
-            claude_api.anonymize_request({"messages": [], "model": "Documento_Verdi.pdf"}, self.engine)
+            anonymize_request({"messages": [], "model": "Documento_Verdi.pdf"}, self.engine)
         with self.assertRaises(privacy.ResidualData):
-            agy.scan({"contents": [], "project": "Documento_VERDI.pdf"}, self.engine)
+            agy_request({"contents": [], "project": "Documento_VERDI.pdf"}, self.engine)
 
     def test_filename_words_without_model(self):
         self.assertIn("Verdi", [w for w, _ in privacy.filename_words("DocumentoVerdi_p2.pdf")])
@@ -52,7 +54,7 @@ class PrivacyTests(unittest.TestCase):
 
     def test_verify_allows_anthropic_email(self):
         body = {"messages": [{"role": "user", "content": "Sender <noreply@anthropic.com>"}]}
-        claude_api.anonymize_request(body, self.engine)
+        anonymize_request(body, self.engine)
         self.assertIn("noreply@anthropic.com", body["messages"][0]["content"])
 
     def test_verify_skips_signed_thinking_and_invalidates_replies(self):
@@ -66,7 +68,7 @@ class PrivacyTests(unittest.TestCase):
         ]}
         self.engine.remember_reply("Verdi is active", "Verdi is active")
         self.engine.hide_always({"Verdi": "PERSON"})
-        claude_api.anonymize_request(body, self.engine)
+        anonymize_request(body, self.engine)
         # Replayed assistant text was invalidated and re-masked; thinking block untouched
         self.assertIn("PERSON_", body["messages"][0]["content"][1]["text"])
         self.assertIn("Verdi", body["messages"][0]["content"][0]["thinking"])
@@ -76,7 +78,7 @@ class PrivacyTests(unittest.TestCase):
     def test_verify_and_replay_edge_cases(self):
         from zytto import rules
         # 1. Model-generated email in text & tool_use must be scanned on replay, not trip verify()
-        m = claude_api.restore_message({"content": [
+        m = claude.restore_message({"content": [
             {"type": "text", "text": "write to someone@example.org"},
             {"type": "tool_use", "id": "1", "name": "Write", "input": {"file_path": "a", "content": "x someone@example.org"}},
         ]}, self.engine)
@@ -85,7 +87,7 @@ class PrivacyTests(unittest.TestCase):
             {"role": "assistant", "content": m["content"]},
             {"role": "user", "content": "go on"},
         ]}
-        claude_api.anonymize_request(b, self.engine)
+        anonymize_request(b, self.engine)
         self.assertIn("EMAIL_", b["messages"][1]["content"][0]["text"])
         self.assertIn("EMAIL_", b["messages"][1]["content"][1]["input"]["content"])
         # 2. Luhn-passing int timestamp must not trip CARD/PIVA in verify()
@@ -94,14 +96,14 @@ class PrivacyTests(unittest.TestCase):
             {"role": "user", "content": "hi"},
             {"role": "assistant", "content": [{"type": "tool_use", "id": "2", "name": "mcp__a__b", "input": {"ts": ts}}]},
         ]}
-        claude_api.anonymize_request(b2, self.engine)
+        anonymize_request(b2, self.engine)
         # 3. Chosen values matching protocol keys, NOTE words, or tool names must not false-positive
         for word in ("Max", "Drive", "Read"):
             eng = Engine([], b"fixture")
             eng.hide_always({word: "PERSON"})
             req = {"model": "m", "max_tokens": 100, "tools": [{"name": "Read", "description": "d", "input_schema": {}}],
                    "messages": [{"role": "user", "content": f"hi {word}"}]}
-            claude_api.anonymize_request(req, eng)
+            anonymize_request(req, eng)
             self.assertIn("PERSON_", req["messages"][0]["content"])
 
     def test_council_regressions(self):
@@ -109,7 +111,7 @@ class PrivacyTests(unittest.TestCase):
         for text in ("tel +39\u00a0333\u00a01234567", "tel 333\u00a0123\u00a04567", "mail mario\uff20example.org"):
             eng = Engine([], b"fixture")
             req = {"model": "m", "messages": [{"role": "user", "content": text}]}
-            claude_api.anonymize_request(req, eng)
+            anonymize_request(req, eng)
             self.assertNotEqual(req["messages"][0]["content"], text)
         # URL dummy password & backtick code must not become global SECRET
         eng = Engine([], b"fixture")
@@ -117,14 +119,14 @@ class PrivacyTests(unittest.TestCase):
             {"role": "user", "content": "README: postgres://user:password@localhost/db and `password: string`"},
             {"role": "user", "content": "grep -rn password src; old_string`"},
         ]}
-        claude_api.anonymize_request(req, eng)
+        anonymize_request(req, eng)
         self.assertIn("password", req["messages"][1]["content"])
         self.assertIn("old_string`", req["messages"][1]["content"])
         # Code operators & JS regexes must not be masked as paths
         eng = Engine([], b"fixture")
         code = "probs /= probs.sum(-1); s.replace(/foo/g, 1)"
         req = {"model": "m", "messages": [{"role": "user", "content": code}]}
-        claude_api.anonymize_request(req, eng)
+        anonymize_request(req, eng)
         self.assertEqual(req["messages"][0]["content"], code)
         # Non-ASCII late-discovered name in replayed tool_use must not trip ResidualData
         class LateName:
@@ -134,13 +136,13 @@ class PrivacyTests(unittest.TestCase):
                         for m in __import__("re").finditer("Niccolò Però", t)] if self.on else []
         det = LateName(False)
         eng = Engine([det], b"fixture")
-        shown = claude_api.restore_input(eng, "Write", {"file_path": "x", "content": "note for Niccolò Però today"})
+        shown = claude.restore_input(eng, "Write", {"file_path": "x", "content": "note for Niccolò Però today"})
         det.on = True
         req = {"model": "m", "messages": [
             {"role": "user", "content": "the client is Niccolò Però"},
             {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Write", "input": shown}]},
         ]}
-        claude_api.anonymize_request(req, eng)
+        anonymize_request(req, eng)
         self.assertNotIn("Niccolò", str(req))
 
     def test_council_round2_regressions(self):
@@ -167,7 +169,7 @@ class PrivacyTests(unittest.TestCase):
         req = {"model": "m", "tools": [{"name": "t", "description": "d", "input_schema": {
             "type": "object", "properties": {"authType": {"type": "string", "enum": ["none", "basic", ""]}}}}],
             "messages": [{"role": "user", "content": "hi"}]}
-        claude_api.anonymize_request(req, eng2)
+        anonymize_request(req, eng2)
         self.assertNotIn("", eng2.secrets)
         self.assertNotIn("none", eng2.secrets)
 
@@ -178,5 +180,5 @@ class PrivacyTests(unittest.TestCase):
             "requestId": f"agent/aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb/{ts}/cccccccc-4444-4555-8666-dddddddddddd/1",
             "request": {"contents": [{"role": "user", "parts": [{"text": "hello"}]}]},
         }
-        agy.scan(req, self.engine)
+        agy_request(req, self.engine)
         self.assertTrue(any(s.label == "CARD" for s in rules.detect("card 4111-1111-1111-1111")))

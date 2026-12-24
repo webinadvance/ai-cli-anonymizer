@@ -3,13 +3,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from zytto import agy, cli, proxy, scan, system
+from zytto import adapters, cli, proxy, scan, system
 from zytto.engine import Engine
 
 
 class ReviewTests(unittest.TestCase):
     def test_review_is_on_unless_refused(self):
-        for name, adapter, cls in [('claude', proxy, 'Proxy'), ('agy', agy, 'AgyProxy')]:
+        for name in adapters.names():
             for flags in [[], ['--zytto-strict'], ['--no-review']]:
                 with self.subTest(name=name, flags=flags), tempfile.TemporaryDirectory() as folder:
                     engine = Engine([], b'k' * 32)
@@ -20,7 +20,7 @@ class ReviewTests(unittest.TestCase):
                           patch.object(cli, 'load_engine', return_value=(engine, engine.key)),
                           patch.object(cli, 'say'), patch.object(system, 'managed_settings', return_value=[]), patch.object(system, 'window_problem', return_value=None), patch.object(scan, 'load', return_value={'hide': {}}),
                           patch.object(scan, 'asker') as review,
-                          patch.object(adapter, cls, side_effect=StopIteration) as constructor):
+                          patch.object(proxy, 'Proxy', side_effect=StopIteration) as constructor):
                         with self.assertRaises(StopIteration):
                             cli.main()
                         if '--no-review' in flags:

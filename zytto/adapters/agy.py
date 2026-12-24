@@ -1,37 +1,31 @@
 """Connects the anonymizer to Antigravity CLI: which parts of its requests hold text, and how replies stream back.
 
 A Google account talks to Cloud Code, where account traffic and model traffic are separate. A Gemini API key talks to the Gemini API."""
-import asyncio
+from __future__ import annotations
+
 import json
 import os
-from .privacy import OWN_NOTES, ResidualData, has_structured, verify, path_stems
 import re
-import secrets
-import time
-from contextlib import nullcontext
 from pathlib import Path
 
-import aiohttp
-from aiohttp import web
+from . import Adapter, Route, off
+from .. import WINDOWS
+from ..approve import SERVER
+from ..files import to_text
+from ..policy import LOCAL_TOOLS, PLACEHOLDER
+from ..privacy import OWN_NOTES, has_structured, path_stems
+from ..rules import SHORT_CODE_KEY
+from ..shared import (GMAIL_READ, SHELL_NOTE, TYPING, Blocked, Collector, _canon, _in_json, _texts, gmail_contacts, hide_windows, note_numbers,
+                      prepare_gmail, restore_input, schema_secrets, split_safe)
 
-from . import WINDOWS
-from .approve import SERVER
-from .files import to_text
-from .policy import LOCAL_TOOLS, PLACEHOLDER
-from .proxy import Proxy, HOP, refuse
-from .rules import SHORT_CODE_KEY
-from .scan import Refused
-from .shared import (GMAIL_READ, SHELL_NOTE, TYPING, Blocked, Collector, _canon, _in_json, _texts, gmail_contacts, hide_windows, note_numbers,
-                     prepare_gmail, restore_input, schema_secrets, split_safe)
-
-UPSTREAM = "https://daily-cloudcode-pa.googleapis.com"
-GEMINI = "https://generativelanguage.googleapis.com"
-GEMINI_PATH = re.compile(r"v1(?:beta|alpha)?/models/[\w.-]{1,80}:(generateContent|streamGenerateContent|countTokens)")
-GEMINI_LIST = re.compile(r"v1(?:beta|alpha)?/models(?:/[\w.-]{1,80})?")
+GEMINI_PATH = re.compile(r"/v1(?:beta|alpha)?/models/[\w.-]{1,80}:(generateContent|streamGenerateContent|countTokens)")
+GEMINI_LIST = re.compile(r"/v1(?:beta|alpha)?/models(?:/[\w.-]{1,80})?")
 ACCOUNT = {"loadCodeAssist", "fetchAvailableModels", "listExperiments", "retrieveUserQuota",
            "retrieveUserQuotaSummary", "fetchUserInfo", "fetchAdminControls"}
 # The session does not start without these, and they carry nothing but random identifiers.
 IDENTIFIERS = {"writeTrajectoryAcls": {"trajectoryId"}}
+# These carry a conversation, so they do not belong in an account call.
+TEXT = {"request", "contents", "messages", "parts", "tools", "inlineData", "inline_data", "prompt", "text", "fileData"}
 MODEL = {"generateContent", "streamGenerateContent", "countTokens"}
 TOOLS = {"read_file": "Read", "view_file": "Read", "list_dir": "Glob", "find_by_name": "Glob",
          "write_file": "Write", "write_to_file": "Write",
@@ -55,24 +49,6 @@ AGY_GMAIL = " For Gmail use call_mcp_tool with ServerName gmail-local. Copy cont
 OWN_NOTES.add(AGY_GMAIL)
 AGY_TYPING_NOTE = AGY_NOTE + TYPING
 OWN_NOTES.update((AGY_NOTE, AGY_TYPING_NOTE, PATH_NOTE))
-
-
-def command(binary, args, url):
-    forbidden = {"--remote-agent", "--remote-control", "--server", "--hub", "--settings",
-                 "--log-file", "--no-server", "server", "remote-control", "acp", "agentview"}
-    prompts = {"-p", "--print", "--prompt", "-i", "--prompt-interactive"}
-    own = [a for before, a in zip(["", *args], args) if before not in prompts]  # a prompt may say "server=localhost"
-    if any((a.partition("=")[0] if a.startswith("-") else a) in forbidden for a in own):
-        raise SystemExit("[zytto] use a local agy session without server or settings overrides")
-    if own and own[0] in ("login", "logout", "update", "mic-serve"):
-        raise SystemExit(f"[zytto] run agy {own[0]} without zytto. It sends nothing of yours to a model")
-    # Keep the shared daemon out of this session. A conventional HTTP client trying
-    # to use the default cloud endpoint directly must fail instead.
-    env = {"CLOUD_CODE_URL": url, "GOOGLE_GEMINI_BASE_URL": url}
-    for key, value in {"HTTPS_PROXY": "http://127.0.0.1:1", "HTTP_PROXY": "http://127.0.0.1:1",
-                       "NO_PROXY": "localhost,127.0.0.1,::1,oauth2.googleapis.com,accounts.google.com"}.items():
-        env[key] = env[key.lower()] = value
-    return [binary, "--no-server", *args], env
 
 
 def _results(contents):
@@ -99,29 +75,23 @@ _OWN = {"sessionId": re.compile(_NUMBER), "session_id": re.compile(_NUMBER), "re
 _LABEL = {"cascade_id", "root_cascade_id", "trajectory_id", "request_id"}
 
 
-def _set_aside(body, request):
-    """Takes the CLI's own identifiers out of the request. Returns what puts them back."""
-    kept = [(box, key, box.pop(key)) for box in ([body] if body is request else [body, request]) for key, form in _OWN.items()
-            if isinstance(box.get(key), str) and form.fullmatch(box[key])]
+def _identifiers(body):
+    request = body.get("request", body)
+    if not isinstance(request, dict):
+        return []
+    found = [(box, key) for box in ([body] if body is request else [body, request]) for key, form in _OWN.items()
+             if isinstance(box.get(key), str) and form.fullmatch(box[key])]
     labels = request.get("labels")
     if isinstance(labels, dict):
-        kept += [(labels, key, labels.pop(key)) for key in _LABEL & labels.keys()
-                 if isinstance(labels[key], str) and re.fullmatch(rf"(?:{_NUMBER})(?:-\d{{1,6}})?", labels[key])]
-    return kept
+        found += [(labels, key) for key in _LABEL & labels.keys()
+                  if isinstance(labels[key], str) and re.fullmatch(rf"(?:{_NUMBER})(?:-\d{{1,6}})?", labels[key])]
+    return found
 
 
-def scan(body, engine):
+def _mask(body, engine):
     request = body.get("request", body)
     if not isinstance(request, dict) or not isinstance(request.get("contents"), list):
         raise Blocked("missing Gemini contents")
-    own = _set_aside(body, request)
-    counts = _scan(body, request, engine)
-    for box, key, value in own:
-        box[key] = value
-    return counts
-
-
-def _scan(body, request, engine):
     collector = Collector(engine, False)
     responses = []
     counts = {"pdf": 0, "images": 0, "unreadable": 0}
@@ -228,7 +198,6 @@ def _scan(body, request, engine):
         if not isinstance(output, dict) or "attachment_text" in output:
             raise Blocked("unexpected function response")
         output["attachment_text"] = "\n".join(part["text"] for part in parts)
-    verify(body, engine)
     gmail_contacts(engine, prompts)
     for result, before in gmail:
         tags = PLACEHOLDER.findall("\n".join(_texts(result)))
@@ -236,12 +205,6 @@ def _scan(body, request, engine):
             engine.given_by.setdefault("gmail-local", set()).update(
                 t for t in tags if engine.by_tag.get(t) and engine.by_tag[t] in before)
     return counts
-
-
-def _replies_in_json(body) -> bool:
-    req = body.get("request", body) if isinstance(body, dict) else {}
-    cfg = req.get("generationConfig") or req.get("generation_config") or {}
-    return (cfg.get("responseMimeType") or cfg.get("response_mime_type")) == "application/json"
 
 
 def _restore_call(engine, name, args):
@@ -339,129 +302,103 @@ def finish_chunks(engine, tails, replies, as_json):
             engine.remember_reply(shown, raw)
 
 
-class AgyProxy(Proxy):
-    gemini = GEMINI
+class _Stream:
+    def __init__(self, engine, as_json):
+        self.engine, self.as_json, self.tails, self.replies = engine, as_json, {}, {}
 
-    async def handle(self, request):
-        if not secrets.compare_digest(request.match_info["secret"].encode(), self.secret.encode()):
-            self.log(blocked="route mismatch")
-            return web.Response(status=404)
-        path = request.match_info["path"]
-        action, upstream = path.removeprefix("v1internal:"), self.upstream
-        if direct := GEMINI_PATH.fullmatch(path):
-            action, upstream = direct[1], self.gemini
-        elif request.method == "GET" and GEMINI_LIST.fullmatch(path):
-            action, upstream = "listModels", self.gemini
-        elif path != "v1internal:" + action:
-            action = "unknown"
-        if not (request.method == "POST" and action in MODEL | ACCOUNT | IDENTIFIERS.keys() or request.method == "GET" and action in ACCOUNT | {"listModels"}):
-            self.log(blocked="unsupported endpoint", action=action if re.fullmatch("[a-zA-Z]{1,60}", action) else "unknown")
-            return refuse("unsupported Antigravity endpoint", 404)
-        target = None
-        route = f"{request.method} /{path}"
-        try:
-            raw = await request.read()
-            body = {} if not raw and action not in MODEL else json.loads(raw)
-            if not isinstance(body, dict):
-                raise Blocked("expected JSON object")
-            if action in MODEL:
-                begun = time.monotonic()
-                counts = await asyncio.to_thread(scan, body, self.engine)
-                counts["check_ms"] = round((time.monotonic() - begun) * 1000)
-                if self.preview:
-                    await asyncio.to_thread(self.preview, body)
-                self.count += 1
-                self.log(action=action, checked=self.count, hidden=self.engine.stats(), **counts)
-                payload = json.dumps(body).encode()
-                target = self.save_request(payload, route)
-            elif action in IDENTIFIERS:
-                if not body.keys() <= IDENTIFIERS[action] or not all(isinstance(v, str) and re.fullmatch(r"[0-9a-fA-F-]{8,64}", v) for v in body.values()):
-                    raise Blocked("unexpected identifier payload")
-            elif any(k in {"request", "contents", "messages", "parts", "tools", "inlineData",
-                           "inline_data", "prompt", "text", "fileData"} for k in body):
-                raise Blocked("unexpected account payload")
-        except (Blocked, Refused, ResidualData) as e:
-            self.log(action=action, blocked=type(e).__name__, reason=str(e), where=getattr(e, "where", ""))
-            return refuse(str(e))
-        except Exception as e:
-            self.log(action=action, blocked=type(e).__name__)
-            return refuse("Antigravity payload could not be checked")
-        headers = {k: v for k, v in request.headers.items() if k.lower() in {
-            "authorization", "user-agent", "content-type", "x-aicode-account-track",
-            "x-goog-api-key", "x-goog-ext-525006001-bin", "x-goog-request-reason", "x-goog-api-client", "x-goog-user-project",
-            "x-goog-request-params", "client-metadata", "accept"}}
-        params = {"alt": "sse"} if request.query.get("alt") == "sse" else {}
-        as_json = action in MODEL and _replies_in_json(body)
-        started = False
-        try:
-            if action not in MODEL:
-                payload = raw or None
-            async with self.http.request(request.method, upstream + "/" + path, data=payload, params=params,
-                                      headers=headers, allow_redirects=False) as up:
-                self.record_status(target, route, f"HTTP {up.status}")
-                self.log(action=action, status=up.status, format=up.content_type)
-                if 300 <= up.status < 400:
-                    return web.Response(status=502)
-                headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP}
-                if up.status != 200 or action not in MODEL:
-                    raw_reply = await up.read()
-                    if action == "loadCodeAssist" and up.status == 200:
-                        info = json.loads(raw_reply)
-                        self.log(has_tier=bool(info.get("currentTier") or info.get("paidTier")),
-                                 ineligible_count=len(info.get("ineligibleTiers") or []))
-                    return web.Response(status=up.status, headers=headers, body=raw_reply)
-                with (target.with_suffix(".reply.txt").open("w", buffering=1, encoding="utf-8", newline="\n") if target else nullcontext()) as copy:
-                    if up.content_type != "text/event-stream":
-                        result = await up.json(content_type=None)
-                        if copy:
-                            print(json.dumps(result, ensure_ascii=False), file=copy)
-                        if isinstance(result, list):  # chunks: a placeholder may be split between two
-                            tails, replies = {}, {}
-                            for item in result:
-                                await asyncio.to_thread(restore, item, self.engine, tails, replies, as_json)
-                            result.extend(finish_chunks(self.engine, tails, replies, as_json))
-                        else:
-                            await asyncio.to_thread(restore, result, self.engine, None, None, as_json)
-                        return web.json_response(result)
-                    out = web.StreamResponse(headers=headers)
-                    await out.prepare(request)
-                    started = True
-                    tails, replies, buffer = {}, {}, b""
-                    async def emit(event):
-                        data = b"\n".join(x[5:].strip() for x in event.splitlines() if x.startswith(b"data:"))
-                        if not data or data == b"[DONE]":
-                            await out.write(event + b"\n\n")
-                            return
-                        if copy:
-                            print(data.decode(), file=copy)
-                        try:
-                            item = json.loads(data)
-                        except ValueError:  # not ours to judge: it can only hold placeholders
-                            await out.write(event + b"\n\n")
-                            return
-                        # In a thread: it may look up the target window, and other requests must not wait.
-                        item = await asyncio.to_thread(restore, item, self.engine, tails, replies, as_json)
-                        await out.write(b"data: " + json.dumps(item).encode() + b"\n\n")
+    def feed(self, item):
+        return [restore(item, self.engine, self.tails, self.replies, self.as_json)]
 
-                    async for piece in up.content.iter_any():
-                        *events, buffer = re.split(rb"\r?\n\r?\n", buffer + piece)
-                        for event in events:
-                            await emit(event)
-                    if buffer.strip():
-                        try:
-                            await emit(buffer)
-                            buffer = b""
-                        except ValueError:
-                            self.log(action=action, incomplete=True)
-                    if tails:
-                        self.log(action=action, incomplete=True)
-                    for event in finish_chunks(self.engine, tails, replies, as_json):
-                        await out.write(b"data: " + json.dumps(event).encode() + b"\n\n")
-                    await out.write_eof()
-                    return out
-        except (aiohttp.ClientError, OSError, ValueError, TimeoutError) as e:
-            self.record_status(target, route, type(e).__name__)
-            self.log(action=action, error=type(e).__name__)
-            if started or request.transport is None:
-                raise
-            return web.Response(status=502)
+    def rest(self):
+        return list(finish_chunks(self.engine, self.tails, self.replies, self.as_json))
+
+
+# -- the client ------------------------------------------------------------
+def _no_text(body):
+    if TEXT & body.keys():
+        raise Blocked("unexpected account payload")
+
+
+def _only_ids(allowed):
+    def check(body):
+        if not body.keys() <= allowed or not all(isinstance(v, str) and re.fullmatch(r"[0-9a-fA-F-]{8,64}", v) for v in body.values()):
+            raise Blocked("unexpected identifier payload")
+    return check
+
+
+def _tier(reply):
+    return {"has_tier": bool(reply.get("currentTier") or reply.get("paidTier")), "ineligible_count": len(reply.get("ineligibleTiers") or [])}
+
+
+class Agy(Adapter):
+    name, title = "agy", "Antigravity CLI"
+    upstream = "https://daily-cloudcode-pa.googleapis.com"
+    gemini = "https://generativelanguage.googleapis.com"
+    log = "agy.log"
+    headers = re.compile(r"(?i)authorization|user-agent|content-type|x-aicode-account-track|client-metadata|accept|"
+                         r"x-goog-(?:api-key|ext-525006001-bin|request-reason|api-client|user-project|request-params)")
+    query = {"alt": "sse"}
+
+    def check(self, args, env, options):
+        forbidden = {"--remote-agent", "--remote-control", "--server", "--hub", "--settings",
+                     "--log-file", "--no-server", "server", "remote-control", "acp", "agentview"}
+        prompts = {"-p", "--print", "--prompt", "-i", "--prompt-interactive"}
+        own = [a for before, a in zip(["", *args], args) if before not in prompts]  # a prompt may say "server=localhost"
+        if any((a.partition("=")[0] if a.startswith("-") else a) in forbidden for a in own):
+            raise SystemExit("[zytto] use a local agy session without server or settings overrides")
+        if own and own[0] in ("login", "logout", "update", "mic-serve"):
+            raise SystemExit(f"[zytto] run agy {own[0]} without zytto. It sends nothing of yours to a model")
+        if other := [k for k in env if k.startswith("AGY_LLM_GATEWAY_") or k in ("GEMINI_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_VERTEX_BASE_URL", "CLOUD_CODE_URL")]:
+            raise SystemExit(f"[zytto] {other[0]} is set: custom gateways are not supported")
+        if not off(env.get("AGY_ADC_AUTH")):
+            raise SystemExit("[zytto] AGY_ADC_AUTH is set: Google Cloud credentials are not supported yet. Sign in with a Google account or use a Gemini API key")
+
+    def command(self, binary, args, url, folder, gmail=False):
+        # Keep the shared daemon out of this session. A conventional HTTP client trying
+        # to use the default cloud endpoint directly must fail instead.
+        env = {"CLOUD_CODE_URL": url, "GOOGLE_GEMINI_BASE_URL": url}
+        for key, value in {"HTTPS_PROXY": "http://127.0.0.1:1", "HTTP_PROXY": "http://127.0.0.1:1",
+                           "NO_PROXY": "localhost,127.0.0.1,::1,oauth2.googleapis.com,accounts.google.com"}.items():
+            env[key] = env[key.lower()] = value
+        env["ZYTTO_GMAIL"] = "1" if gmail else "0"
+        return [binary, "--no-server", *args], env
+
+    def route(self, method, path):
+        if method == "POST" and (direct := GEMINI_PATH.fullmatch(path)):
+            return Route(direct[1], self.gemini + path, model=True)
+        if method == "GET" and GEMINI_LIST.fullmatch(path):
+            return Route("listModels", self.gemini + path)
+        start, colon, action = path.partition(":")
+        if start + colon != "/v1internal:":
+            return None
+        url = self.upstream + path
+        if method == "POST" and action in MODEL:
+            return Route(action, url, model=True)
+        if method == "POST" and action in IDENTIFIERS:
+            return Route(action, url, check=_only_ids(IDENTIFIERS[action]))
+        if method in ("GET", "POST") and action in ACCOUNT:
+            return Route(action, url, check=_no_text, diagnose=_tier if action == "loadCodeAssist" else None)
+        return None
+
+    def identifiers(self, body):
+        return _identifiers(body)
+
+    def mask(self, body, engine, images):
+        return _mask(body, engine)
+
+    def replies_in_json(self, body):
+        request = body.get("request", body)
+        config = request.get("generationConfig") or request.get("generation_config") or {}
+        return (config.get("responseMimeType") or config.get("response_mime_type")) == "application/json"
+
+    def restore(self, reply, engine, as_json=False):
+        if not isinstance(reply, list):
+            return restore(reply, engine, as_json=as_json)
+        stream = _Stream(engine, as_json)  # chunks: a placeholder may be split between two
+        return [new for item in reply for new in stream.feed(item)] + stream.rest()
+
+    def stream(self, engine, as_json=False):
+        return _Stream(engine, as_json)
+
+
+ADAPTER = Agy()

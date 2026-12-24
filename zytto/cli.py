@@ -40,55 +40,14 @@ import time
 from importlib.metadata import version
 from pathlib import Path
 
-from . import MODELS, WINDOWS, adopt_old_data, system
+from . import MODELS, WINDOWS, adapters, adopt_old_data, system
 from .engine import STATE, Engine, SpanCache, load_key
 
-# These upload local files or start remote work without going through the proxy.
-DENIED_TOOLS = ["Artifact", "RemoteTrigger", "ShareOnboardingGuide", "SendUserFile", "PushNotification", "SendFeedback",
-                "mcp__claude-in-chrome",  # may reach the browser through a relay of the provider
-                # Other cloud assistants read the files themselves and would send them out as they are.
-                *(f"{shell}({cli}:*)" for shell in ("Bash", "PowerShell") for cli in ("codex", "agy", "gemini", "opencode", "claude"))]
-OTHER_PROVIDERS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-                   "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE"]
-
-
-# claude.ai connectors run on Anthropic's servers, so what they read would pass there before it is anonymized.
-# They are off in these sessions; this Gmail tool runs on this computer instead. Reading is free; sending and trashing ask first.
-GMAIL = Path.home() / ".local/bin" / ("gmail-readonly-mcp.exe" if WINDOWS else "gmail-readonly-mcp")
-GMAIL_READ = [f"mcp__gmail-local__gmail_{x}" for x in ("list_labels", "search_messages", "get_message", "get_thread")]
-GMAIL_ASK = [f"mcp__gmail-local__gmail_{x}" for x in ("send_message", "trash_messages")]  # asks every time
-GMAIL_DENY = ["mcp__gmail-local__gmail_mark_read"]
-
 REMOTE_FLAGS = {"--cloud", "--remote", "--teleport", "--remote-control", "--rc", "--environment"}
-REMOTE_COMMANDS = {"remote-control", "ultrareview"}
-BACKGROUND = {"--bg", "--background", "agents", "attach", "respawn"}  # they outlive the proxy
 
 
 def say(text: str) -> None:
     print(f"\033[2m[zytto] {text}\033[0m" if sys.stderr.isatty() else f"[zytto] {text}", file=sys.stderr, flush=True)
-
-
-def refuse_settings(args: list[str]) -> None:
-    if any(a.split("=")[0] == "--settings" for a in args):
-        raise SystemExit("[zytto] --settings cannot be used in an anonymized session")
-
-
-def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: bool = False) -> tuple[list[str], dict[str, str]]:
-    refuse_settings(args)
-    # Without NO_PROXY a proxy set in the environment would get the original text before it is masked.
-    env = {"ANTHROPIC_BASE_URL": url, **dict.fromkeys(("NO_PROXY", "no_proxy"), "127.0.0.1,localhost,::1"), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
-    # Settings files must not be able to pick another provider either.
-    settings = {"env": {**env, **{v: "0" for v in OTHER_PROVIDERS}}, "disableClaudeAiConnectors": True, "disableRemoteControl": True, "disableAgentView": True,
-                "permissions": {"allow": GMAIL_READ if gmail else [], "ask": GMAIL_ASK if gmail else [],
-                                "deny": DENIED_TOOLS + GMAIL_DENY},
-                "skipWebFetchPreflight": True}
-    path = folder / "settings.json"  # a file, because arguments are visible to every user of the machine
-    path.write_text(json.dumps(settings))
-    servers = {"gmail-local": {"command": str(GMAIL), "args": []}} if gmail else {}
-    tools = folder / "mcp.json"
-    tools.write_text(json.dumps({"mcpServers": servers}))
-    # --mcp-config takes several values, so another option must follow it.
-    return [binary, "--mcp-config", str(tools), "--settings", str(path), *args], env
 
 
 # What a session does beyond masking, in the words of the line shown at the start.
@@ -126,7 +85,7 @@ def main() -> int:
         print(__doc__)
         return 0 if args else 2
     name, rest = args[0], args[1:]
-    if name in ("setup", "update", "scan", "forget", "agy", "claude") and rest in (["--help"], ["-h"]):
+    if name in ("setup", "update", "scan", "forget", *adapters.names()) and rest in (["--help"], ["-h"]):
         print(__doc__)
         return 0
     if name == "setup":
@@ -148,38 +107,24 @@ def main() -> int:
         from . import scan
         engine, key = load_engine()
         return scan.main(rest, engine, key, say)
-    if name not in ("claude", "agy"):
-        raise SystemExit(f"[zytto] {name} is not supported yet, only claude and agy")
+    if name not in adapters.names():
+        raise SystemExit(f"[zytto] {name} is not supported yet, only {' and '.join(adapters.names())}")
+    adapter = adapters.load(name)
     if remote := [a for a in rest if a.split("=")[0] in REMOTE_FLAGS]:
         raise SystemExit(f"[zytto] {remote[0]} runs outside this computer, so it cannot be anonymized")
-    if name == "claude" and rest and rest[0] in REMOTE_COMMANDS:
-        raise SystemExit(f"[zytto] {rest[0]} runs outside this computer, so it cannot be anonymized")
-    if name == "claude" and (background := [a for i, a in enumerate(rest) if a in BACKGROUND and (a.startswith("--") or i == 0)]):
-        raise SystemExit(f"[zytto] {background[0]} would go on after the anonymizer has ended. Start a normal session")
-    if name == "claude":
-        refuse_settings(rest)
-    for where, text in system.managed_settings() if name == "claude" else ():
-        if re.search(r"ANTHROPIC_|CLAUDE_CODE_USE_", text):
-            raise SystemExit(f"[zytto] {where} controls the provider and would override the anonymizer")
-    binary = shutil.which(name)
+    adapter.check(rest, clean_env, options)
+    binary = adapter.find()
     if not binary:
         raise SystemExit(f"[zytto] {name} not found")
-    native = Path(binary).parent / "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
-    if WINDOWS and name == "claude" and native.is_file():
-        binary = str(native)  # npm puts a batch file in front of it
     if WINDOWS and binary.lower().endswith((".cmd", ".bat")) and any(re.search(r'[&|<>^%!"\r\n]', a) for a in rest):
         # cmd.exe would run part of such an argument as a command.
         raise SystemExit(f"[zytto] {binary} is a batch file and cannot take these arguments safely. Install the native {name}, or type the prompt in the session")
-    if name == "claude" and (used := [v for v in OTHER_PROVIDERS if os.environ.get(v, "").lower() not in ("", "0", "false", "no")]):
-        raise SystemExit(f"[zytto] {used[0]} is set: that provider would bypass the anonymizer")
-    if name == "claude" and os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/") not in ("", "https://api.anthropic.com"):
-        raise SystemExit("[zytto] ANTHROPIC_BASE_URL is set: custom gateways are not supported")
 
     from . import scan
     from .proxy import Proxy
     gmail = "--zytto-gmail" in options
-    if gmail and name == "claude" and not os.access(GMAIL, os.X_OK):
-        raise SystemExit("[zytto] install gmail-readonly-mcp in ~/.local/bin first")
+    if "--zytto-images" in options and not adapter.images:
+        raise SystemExit(f"[zytto] {name} always converts PDFs and images locally")
     if "--zytto-type" in options and "--zytto-images" in options:
         raise SystemExit("[zytto] typing requires local image conversion")
     if "--zytto-type" in options and (WINDOWS or system.MACOS):
@@ -194,20 +139,6 @@ def main() -> int:
             raise SystemExit(f"[zytto] {problem}. Use --no-review to mask automatically without questions")
         if "--zytto-preview" in options and not WINDOWS and not shutil.which("less"):
             raise SystemExit("[zytto] install less for preview")
-    if name == "agy":
-        from . import agy
-        if "--zytto-images" in options:
-            raise SystemExit("[zytto] agy always converts PDFs and images locally")
-        if other := [k for k in clean_env if k.startswith("AGY_LLM_GATEWAY_") or k in ("GEMINI_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_VERTEX_BASE_URL", "CLOUD_CODE_URL")]:
-            raise SystemExit(f"[zytto] {other[0]} is set: custom gateways are not supported")
-        if clean_env.get("AGY_ADC_AUTH", "").lower() in ("1", "true"):
-            raise SystemExit("[zytto] AGY_ADC_AUTH is set: Google Cloud credentials are not supported yet. Sign in with a Google account or use a Gemini API key")
-        agy.command(binary, rest, "")
-        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-        log = STATE / "agy.log"
-        with open(log, "a", opener=lambda p, f: os.open(p, f, 0o600)) as stream:
-            stream.write(json.dumps({"start":time.strftime("%F %T"), "pid":os.getpid()}) + "\n")
-        say(f"diagnostics: {log}")
     from . import update
     newer = update.check()
     engine, key = load_engine()
@@ -226,7 +157,7 @@ def main() -> int:
 
     if review:
         engine.ask = scan.asker(clean_env)
-        clean_env["API_TIMEOUT_MS"] = "3600000"  # the CLI must not give up while the user is choosing
+        clean_env |= adapter.waiting
         say("you will be asked about doubtful values before they are sent")
 
     if "--zytto-type" in options:
@@ -239,13 +170,11 @@ def main() -> int:
         bodies, _in_use = new_log(STATE / "bodies")  # held until the session ends
         say(f"requests are copied to {bodies}")
         say("logs of sessions that have ended are deleted")
-    if name == "agy":
-        proxy = agy.AgyProxy(engine, upstream=agy.UPSTREAM, log=log, bodies=bodies)
-        proxy.log(phase="starting", bodies=bodies.name if bodies else None)
-    else:
-        proxy = Proxy(engine, allow_images="--zytto-images" in options, log=STATE / "sessions.log", bodies=bodies)
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    proxy = Proxy(engine, adapter, allow_images="--zytto-images" in options, log=STATE / adapter.log, bodies=bodies)
+    proxy.log(phase="starting", pid=os.getpid(), bodies=bodies.name if bodies else None)
     if "--zytto-preview" in options:
-        clean_env["API_TIMEOUT_MS"] = "3600000"
+        clean_env |= adapter.waiting
         proxy.preview = scan.previewer(clean_env)
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
@@ -256,12 +185,8 @@ def main() -> int:
         raise
 
     folder = tempfile.TemporaryDirectory(prefix="zytto-")  # mode 0700
-    if name == "agy":
-        command, env = agy.command(binary, rest, url)
-        env["ZYTTO_GMAIL"] = "1" if gmail else "0"
-        proxy.log(phase="listening")
-    else:
-        command, env = claude_command(binary, rest, url, Path(folder.name), gmail)
+    command, env = adapter.command(binary, rest, url, Path(folder.name), gmail)
+    proxy.log(phase="listening")
     say(summary(options))
     if found := newer():
         say(f"{found} is available. Update with: zytto update")

@@ -1,6 +1,6 @@
-"""The part of the anonymizer that every connector uses. It knows nothing about the message format of a provider.
+"""The part of the anonymizer that every adapter uses. It knows nothing about the message format of a provider.
 
-A connector (claude_api.py, agy.py) says which fields of its requests hold text and hands them to a Collector.
+An adapter (zytto/adapters) says which fields of its requests hold text and hands them to a Collector.
 Finding, asking, masking, the final check and putting values back happen here and below, the same for all.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from .privacy import _PROTOCOL_KEYS, has_structured, leaks, mask_leaks, mask_typ
 from .rules import SECRET_KEY, SHORT_CODE_KEY, _secret_value, number_label
 from .shell import powershell_quote, quote as shell_quote
 
-# Ends the note to the model in every connector.
+# Ends the note to the model in every adapter.
 SHELL_NOTE = " In PowerShell put placeholders in single quotes and search with Select-String -SimpleMatch." if WINDOWS else ""
 TYPING = (
     " One exception: type_text (text) and set_value (value) of computer-use-linux type the real value of any placeholder "

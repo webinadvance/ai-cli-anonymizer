@@ -4,8 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from zytto import agy, rules, scan, watch
-from zytto.claude_api import anonymize_request
+from zytto import rules, scan, watch
+from zytto.adapters import agy
+from bench.through import agy_request, anonymize_request
 from zytto.engine import Engine
 from bench import corpus
 
@@ -91,7 +92,7 @@ class RegressionTests(unittest.TestCase):
                 engine = Engine([], b"k"*32)
                 if client == "agy":
                     part = {"text": doc.text}
-                    agy.scan({"contents": [{"role": "user", "parts": [part]}]}, engine)
+                    agy_request({"contents": [{"role": "user", "parts": [part]}]}, engine)
                     sent = part["text"]
                 else:
                     body = {"messages": [{"role": "user", "content": doc.text}]}

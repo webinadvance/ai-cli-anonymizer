@@ -220,7 +220,9 @@ def main(args):
     if wanted and missing and not WINDOWS:  # Windows finds them in a new terminal
         off = " and ".join(what for what, programs in (("PDFs", missing), ("images", [t for t in missing if t == "tesseract"])) if programs)
         print(f"Still missing: {', '.join(missing)}. Without them {off} cannot be read, or only in part. Everything else works.")
-    if not (shutil.which("claude") or shutil.which("agy")):
-        print("Install Claude Code or agy and sign in before you start a session.")
-    print(f"Ready: zytto {version('zytto')}. Start with: zytto {'claude' if shutil.which('claude') or not shutil.which('agy') else 'agy'}")
+    from . import adapters
+    found = adapters.installed()
+    if not found:
+        print(f"Install {' or '.join(adapters.load(n).title for n in adapters.names())} and sign in before you start a session.")
+    print(f"Ready: zytto {version('zytto')}. Start with: zytto {'claude' if 'claude' in found or not found else found[0]}")
     return 0

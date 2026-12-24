@@ -3,15 +3,18 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+from pathlib import Path
 
-from . import rules
-from .engine import Engine
-from .files import to_text
-from .policy import PLACEHOLDER
-from .privacy import OWN_NOTES, _PASS_TYPES, has_structured, verify
-from .rules import SECRET_KEY, _secret_value
-from .shared import (SHELL_NOTE, TYPING, Blocked, Collector, _canon, _in_json, _server, _texts, gmail_contacts, hide_identity,
-                     hide_windows, note_numbers, prepare_gmail, restore_input, split_safe)
+from . import Adapter, Route, executable, off
+from .. import WINDOWS, rules, system
+from ..engine import Engine
+from ..files import to_text
+from ..policy import PLACEHOLDER
+from ..privacy import OWN_NOTES, _PASS_TYPES, has_structured
+from ..rules import SECRET_KEY, _secret_value
+from ..shared import (SHELL_NOTE, TYPING, Blocked, Collector, _canon, _in_json, _server, _texts, gmail_contacts, hide_identity,
+                      hide_windows, note_numbers, prepare_gmail, restore_input, split_safe)
 
 NOTE = ("Some names, contacts, IDs and secrets in this conversation are replaced by placeholders such as "
         "PERSON_1a2b3c4d or SECRET_5e6f7a8b. Treat each one as the real value and copy it exactly; never invent, "
@@ -27,6 +30,24 @@ GMAIL_NOTE = "For Gmail use mcp__gmail-local__ tools. Copy contact placeholders 
 OWN_NOTES.add(GMAIL_NOTE)
 TYPING_NOTE = NOTE + TYPING
 OWN_NOTES.update((NOTE, TYPING_NOTE))
+
+# These upload local files or start remote work without going through the proxy.
+DENIED_TOOLS = ["Artifact", "RemoteTrigger", "ShareOnboardingGuide", "SendUserFile", "PushNotification", "SendFeedback",
+                "mcp__claude-in-chrome",  # may reach the browser through a relay of the provider
+                # Other cloud assistants read the files themselves and would send them out as they are.
+                *(f"{shell}({cli}:*)" for shell in ("Bash", "PowerShell") for cli in ("codex", "agy", "gemini", "opencode", "claude"))]
+OTHER_PROVIDERS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+                   "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE"]
+
+# claude.ai connectors run on Anthropic's servers, so what they read would pass there before it is anonymized.
+# They are off in these sessions; this Gmail tool runs on this computer instead. Reading is free; sending and trashing ask first.
+GMAIL = Path.home() / ".local/bin" / ("gmail-readonly-mcp.exe" if WINDOWS else "gmail-readonly-mcp")
+GMAIL_READ = [f"mcp__gmail-local__gmail_{x}" for x in ("list_labels", "search_messages", "get_message", "get_thread")]
+GMAIL_ASK = [f"mcp__gmail-local__gmail_{x}" for x in ("send_message", "trash_messages")]  # asks every time
+GMAIL_DENY = ["mcp__gmail-local__gmail_mark_read"]
+
+REMOTE_COMMANDS = {"remote-control", "ultrareview"}
+BACKGROUND = {"--bg", "--background", "agents", "attach", "respawn"}  # they outlive the proxy
 
 # Produced by the provider itself, sometimes signed or encrypted: they go back untouched.
 UNTOUCHED = {"model", "metadata", "tool_choice", "max_tokens", "stream", "thinking", "temperature", "top_p", "top_k",
@@ -88,9 +109,8 @@ class _Collector(Collector):
             raise Blocked(f"unknown content type {name}")
 
 
-def anonymize_request(body: dict, engine: Engine, allow_images: bool = False) -> dict:
-    """Rewrites body in place. Raises Blocked instead of letting unchecked content through."""
-    if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
+def _mask(body: dict, engine: Engine, allow_images: bool) -> None:
+    if not isinstance(body.get("messages"), list):
         raise Blocked("not a Messages request")
     c = _Collector(engine, allow_images)
     system = body.get("system")
@@ -146,9 +166,7 @@ def anonymize_request(body: dict, engine: Engine, allow_images: bool = False) ->
         body["system"] = (system or []) + [{"type": "text", "text": TYPING_NOTE if engine.approve else NOTE}]
         if engine.gmail_enabled:
             body["system"].append({"type": "text", "text": GMAIL_NOTE})
-    verify(body, engine)
     gmail_contacts(engine, prompts)
-    return body
 
 
 def _mcp_results(messages: list) -> list[tuple[str, dict, str]]:
@@ -183,10 +201,6 @@ def _descriptions(c: _Collector, node, name: str = "") -> None:
 
 
 # -- replies ---------------------------------------------------------------
-def replies_in_json(body: dict) -> bool:
-    return ((body.get("output_config") or {}).get("format") or {}).get("type") == "json_schema"
-
-
 def restore_message(body: dict, engine: Engine, as_json: bool = False) -> dict:
     for block in body.get("content") or []:
         if block.get("type") == "text":
@@ -252,3 +266,88 @@ class StreamRestorer:
         except ValueError:  # cut off by the token limit: pass it on as it is, placeholders included
             text = state["raw"]
         return [{"type": "content_block_delta", "index": i, "delta": {"type": "input_json_delta", "partial_json": text}}]
+
+
+# -- the client ------------------------------------------------------------
+class Claude(Adapter):
+    name, title = "claude", "Claude Code"
+    upstream = "https://api.anthropic.com"
+    images = True
+    headers = re.compile(r"(?i)authorization|x-api-key|anthropic-(?:version|beta|dangerous-direct-browser-access)|user-agent|"
+                         r"x-app|accept|content-type|x-client-request-id|"
+                         r"x-stainless-(?:lang|package-version|os|arch|runtime|runtime-version|retry-count|timeout|helper-method)|"
+                         r"x-claude-code-(?:session-id|agent-id|parent-agent-id|request-class|agent-type|compaction|context-compacted)")
+    query = dict.fromkeys(("beta", "limit", "after_id", "before_id"), r"[\w-]{1,80}")
+    waiting = {"API_TIMEOUT_MS": "3600000"}
+    ping = {"type": "ping"}
+
+    def check(self, args, env, options):
+        if args and args[0] in REMOTE_COMMANDS:
+            raise SystemExit(f"[zytto] {args[0]} runs outside this computer, so it cannot be anonymized")
+        if background := [a for i, a in enumerate(args) if a in BACKGROUND and (a.startswith("--") or i == 0)]:
+            raise SystemExit(f"[zytto] {background[0]} would go on after the anonymizer has ended. Start a normal session")
+        if any(a.split("=")[0] == "--settings" for a in args):
+            raise SystemExit("[zytto] --settings cannot be used in an anonymized session")
+        for where, text in system.managed_settings():
+            if re.search(r"ANTHROPIC_|CLAUDE_CODE_USE_", text):
+                raise SystemExit(f"[zytto] {where} controls the provider and would override the anonymizer")
+        if used := [v for v in OTHER_PROVIDERS if not off(env.get(v))]:
+            raise SystemExit(f"[zytto] {used[0]} is set: that provider would bypass the anonymizer")
+        if env.get("ANTHROPIC_BASE_URL", "").rstrip("/") not in ("", "https://api.anthropic.com"):
+            raise SystemExit("[zytto] ANTHROPIC_BASE_URL is set: custom gateways are not supported")
+        if "--zytto-gmail" in options and not executable(GMAIL):
+            raise SystemExit("[zytto] install gmail-readonly-mcp in ~/.local/bin first")
+
+    def find(self):
+        binary = shutil.which(self.name)
+        native = Path(binary or "").parent / "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+        return str(native) if WINDOWS and binary and native.is_file() else binary  # npm puts a batch file in front of it
+
+    def command(self, binary, args, url, folder, gmail=False):
+        # Without NO_PROXY a proxy set in the environment would get the original text before it is masked.
+        env = {"ANTHROPIC_BASE_URL": url, **dict.fromkeys(("NO_PROXY", "no_proxy"), "127.0.0.1,localhost,::1"), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+        # Settings files must not be able to pick another provider either.
+        settings = {"env": {**env, **{v: "0" for v in OTHER_PROVIDERS}}, "disableClaudeAiConnectors": True, "disableRemoteControl": True, "disableAgentView": True,
+                    "permissions": {"allow": GMAIL_READ if gmail else [], "ask": GMAIL_ASK if gmail else [],
+                                    "deny": DENIED_TOOLS + GMAIL_DENY},
+                    "skipWebFetchPreflight": True}
+        path = folder / "settings.json"  # a file, because arguments are visible to every user of the machine
+        path.write_text(json.dumps(settings))
+        servers = {"gmail-local": {"command": str(GMAIL), "args": []}} if gmail else {}
+        tools = folder / "mcp.json"
+        tools.write_text(json.dumps({"mcpServers": servers}))
+        # --mcp-config takes several values, so another option must follow it.
+        return [binary, "--mcp-config", str(tools), "--settings", str(path), *args], env
+
+    def route(self, method, path):
+        if method == "POST" and path in ("/v1/messages", "/v1/messages/count_tokens"):
+            return Route(path, self.upstream + path, model=True)
+        if method in ("GET", "HEAD") and path in ("/api/hello", "/v1/models"):
+            return Route(path, self.upstream + path)
+        return None
+
+    def mask(self, body, engine, images):
+        _mask(body, engine, images)
+
+    def replies_in_json(self, body):
+        return ((body.get("output_config") or {}).get("format") or {}).get("type") == "json_schema"
+
+    def restore(self, reply, engine, as_json=False):
+        return restore_message(reply, engine, as_json)
+
+    def stream(self, engine, as_json=False):
+        return StreamRestorer(engine, as_json)
+
+    def event(self, item):
+        return f"event: {item['type']}\n".encode() + super().event(item)
+
+    def transcript(self, item):
+        if "type" not in item or item["type"] == "message":
+            return "".join(f"[{b.get('type')}] {b.get('name', '')} " + (b.get("text") or (
+                json.dumps(b["input"], ensure_ascii=False) if "input" in b else "")) + "\n" for b in item.get("content") or [])
+        block, delta = item.get("content_block") or {}, item.get("delta") or {}
+        start = f"[{block['type']}] {block.get('name', '')} " if block.get("type") else ""
+        return start + ("\n" if item["type"] == "content_block_stop" else "") + (delta.get("text") or delta.get("partial_json") or "")
+
+
+ADAPTER = Claude()

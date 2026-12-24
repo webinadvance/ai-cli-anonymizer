@@ -14,7 +14,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from zytto import MACOS, WINDOWS, cli, scan, setup, system
-from zytto.claude_api import anonymize_request, restore_input
+from bench.through import anonymize_request
+from zytto.adapters.claude import restore_input
 from zytto.engine import Engine
 from zytto.shell import powershell_quote
 

@@ -125,7 +125,7 @@ def new_log(root):
 
 
 def clear_logs():
-    for path in [STATE / "sessions.log", STATE / "agy.log", *(p for p in (STATE / "bodies").glob("*/*") if p.name != IN_USE)]:
+    for path in [*STATE.glob("*.log"), *(p for p in (STATE / "bodies").glob("*/*") if p.name != IN_USE)]:
         try:
             path.unlink(missing_ok=True)
         except PermissionError:  # Windows keeps a file that a running session still writes

@@ -7,8 +7,9 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from zytto.agy import AgyProxy
+from zytto.adapters.agy import Agy
 from zytto.engine import Engine
+from zytto.proxy import Proxy
 from zytto.watch import render
 
 
@@ -28,10 +29,16 @@ class AgyProxyTests(unittest.IsolatedAsyncioTestCase):
         await self.up.setup()
         await web.TCPSite(self.up, "127.0.0.1", 0).start()
         self.dir = tempfile.TemporaryDirectory()
-        self.proxy = AgyProxy(self.engine, f"http://127.0.0.1:{self.up.addresses[0][1]}",
+        self.proxy = Proxy(self.engine, self.adapter(f"http://127.0.0.1:{self.up.addresses[0][1]}"),
                               log=Path(self.dir.name) / "agy.log", bodies=Path(self.dir.name) / "bodies")
         self.url = await self.proxy.start()
         self.http = aiohttp.ClientSession()
+
+    @staticmethod
+    def adapter(url):
+        adapter = Agy()
+        adapter.upstream = adapter.gemini = url
+        return adapter
 
     async def asyncTearDown(self):
         await self.http.close()

@@ -126,7 +126,7 @@ agy mcp add gmail-local -- "$HOME/.local/share/gmail-readonly-mcp/.venv/bin/pyth
 
 ## Develop and verify
 
-Everything but the message format is shared: `engine.py`, `rules.py`, `policy.py`, `privacy.py`, `scan.py` and `shared.py` serve both clients. `claude_api.py` and `agy.py` only say which fields hold text and how replies stream. `tests/test_connectors.py` runs the same cases through both and fails if they mask, ask or restore differently.
+Everything but the message format is shared: `engine.py`, `rules.py`, `policy.py`, `privacy.py`, `scan.py` and `shared.py` serve every client. `proxy.py` is the only part that sends anything. Each client has one file in `zytto/adapters/`, which only describes it: how it starts, which addresses it may call, which fields hold text and how replies stream. `tests/test_connectors.py` runs the same cases through all of them and fails if they mask, ask or restore differently.
 
 ```sh
 git clone https://github.com/webinadvance/zytto.git

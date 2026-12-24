@@ -15,7 +15,7 @@ import sys
 from collections import defaultdict
 
 from zytto import rules
-from zytto.claude_api import anonymize_request
+from bench.through import anonymize_request
 from zytto.detectors import Gliner, Rizzo
 from zytto.engine import Engine
 from zytto.policy import COMMON, PLACEHOLDER, filter_spans

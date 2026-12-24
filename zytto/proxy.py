@@ -1,4 +1,6 @@
-"""Local HTTP proxy between one CLI session and its provider. Anything it cannot check stays here."""
+"""Local HTTP proxy between one CLI session and its provider. Anything it cannot check stays here.
+
+It is the same for every client. What differs is described by an adapter (zytto/adapters), which never sends anything itself."""
 from __future__ import annotations
 
 import asyncio
@@ -8,34 +10,22 @@ import os
 import re
 import secrets
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import aiohttp
 from aiohttp import web
 
+from .adapters import Adapter, Route
 from .policy import PLACEHOLDER
 from .privacy import ResidualData
-from .claude_api import StreamRestorer, anonymize_request, replies_in_json, restore_message
 from .engine import Engine
 from .scan import Refused
 from .shared import Blocked
 
 HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade",
        "proxy-authorization", "proxy-connection", "accept-encoding", "content-encoding", "expect"}
-# Anything else, such as a custom header, stays here.
-HEADERS = re.compile(r"(?i)authorization|x-api-key|anthropic-(?:version|beta|dangerous-direct-browser-access)|user-agent|"
-                     r"x-app|accept|content-type|x-client-request-id|"
-                     r"x-stainless-(?:lang|package-version|os|arch|runtime|runtime-version|retry-count|timeout|helper-method)|"
-                     r"x-claude-code-(?:session-id|agent-id|parent-agent-id|request-class|agent-type|compaction|context-compacted)")
-QUERY = {"beta", "limit", "after_id", "before_id"}
-REPLY_FILE = web.RequestKey("reply_file", Path)
 STARTED = web.RequestKey("started", bool)
-SCANNED = {"/v1/messages", "/v1/messages/count_tokens"}
-HARMLESS = {"/api/hello", "/v1/models"}
-
-
-def sse(data: dict) -> bytes:
-    return f"event: {data['type']}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
 
 
 def refuse(message: str, status: int = 400) -> web.Response:
@@ -56,9 +46,8 @@ class _ToLog(logging.Handler):
 
 
 class Proxy:
-    def __init__(self, engine: Engine, upstream: str = "https://api.anthropic.com", allow_images: bool = False,
-                 log: Path | None = None, bodies: Path | None = None):
-        self.engine, self.upstream, self.allow_images = engine, upstream.rstrip("/"), allow_images
+    def __init__(self, engine: Engine, adapter: Adapter, allow_images: bool = False, log: Path | None = None, bodies: Path | None = None):
+        self.engine, self.adapter, self.allow_images = engine, adapter, allow_images
         self.log_path, self.bodies = log, bodies
         self.secret = secrets.token_urlsafe(24)  # other local programs must not be able to use the proxy
         self.count = 0
@@ -116,99 +105,122 @@ class Proxy:
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if not secrets.compare_digest(request.match_info["secret"].encode(), self.secret.encode()):
+            self.log(blocked="wrong address")
             return web.Response(status=404)
         path = "/" + request.match_info["path"]
-        headers = {k: v for k, v in request.headers.items() if HEADERS.fullmatch(k)}
-        headers["Accept-Encoding"] = "identity"
-        params = {k: v for k, v in request.query.items() if k in QUERY and re.fullmatch(r"[\w-]{1,80}", v)}
-        payload, as_json, target = None, False, None
-        route = f"{request.method} {path}"
-        if request.method == "POST" and path in SCANNED:
-            started = time.monotonic()
-            scanned = self.engine.scanned_chars
-            try:
-                body = json.loads(await request.read())
-                await asyncio.to_thread(anonymize_request, body, self.engine, self.allow_images)
-                if self.preview:
-                    await asyncio.to_thread(self.preview, body)
-                payload, as_json = json.dumps(body).encode(), replies_in_json(body)
-                self.count += 1
-                target = self.save_request(payload, route)
-            except Blocked as e:
-                self.log(path=path, blocked=str(e))
-                return refuse(str(e))
-            except Refused as e:
-                self.log(path=path, blocked="refused by the user")
-                return refuse(str(e))
-            except ResidualData as e:  # its message and place hold no content
-                self.log(path=path, failed="ResidualData", reason=str(e), where=e.where)
-                return refuse(f"check failed ({e} at {e.where or 'unknown field'})")
-            except Exception as e:  # any failure here means the text was not checked
-                self.log(path=path, failed=type(e).__name__)
-                return refuse(f"check failed ({type(e).__name__})")
-            self.log(path=path, check_ms=round((time.monotonic() - started) * 1000),
-                     new_chars=self.engine.scanned_chars - scanned, hidden=self.engine.stats())
-            if target:
-                request[REPLY_FILE] = target.with_suffix(".reply.txt")
-        elif not (request.method in ("GET", "HEAD") and path in HARMLESS):
-            self.log(path=path if re.fullmatch(r"/v1/[a-z_/]{1,60}", path) else "(other)", blocked="unknown endpoint")
+        route = self.adapter.route(request.method, path)
+        if not route:
+            self.log(path=path if re.fullmatch(r"/v1[a-z]{0,8}[/:][A-Za-z_/]{1,60}", path) else "(other)", blocked="unknown endpoint")
             return refuse(f"{request.method} {path} is not supported", 404)
-
         try:
-            async with self.http.request(request.method, self.upstream + path, params=params, headers=headers, data=payload, allow_redirects=False) as up:
-                self.record_status(target, route, f"HTTP {up.status}")
-                return await self.reply(request, up, as_json)
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-            self.record_status(target, route, type(e).__name__)
+            payload, as_json, target = await self.checked(route, await request.read(), f"{request.method} {path}")
+        except (Blocked, Refused) as e:
+            self.log(path=route.name, blocked="refused by the user" if isinstance(e, Refused) else str(e))
+            return refuse(str(e))
+        except ResidualData as e:  # its message and place hold no content
+            self.log(path=route.name, failed="ResidualData", reason=str(e), where=e.where)
+            return refuse(f"check failed ({e} at {e.where or 'unknown field'})")
+        except Exception as e:  # any failure here means the text was not checked
+            self.log(path=route.name, failed=type(e).__name__)
+            return refuse(f"check failed ({type(e).__name__})")
+
+        headers = {k: v for k, v in request.headers.items() if self.adapter.headers.fullmatch(k)}
+        headers["Accept-Encoding"] = "identity"
+        params = {k: v for k, v in request.query.items() if k in self.adapter.query and re.fullmatch(self.adapter.query[k], v)}
+        try:
+            async with self.http.request(request.method, route.url, params=params, headers=headers, data=payload, allow_redirects=False) as up:
+                self.record_status(target, f"{request.method} {path}", f"HTTP {up.status}")
+                self.log(path=route.name, status=up.status, format=up.content_type)
+                if 300 <= up.status < 400:  # the client would follow it without this proxy
+                    return web.Response(status=502)
+                return await self.reply(request, route, up, as_json, target)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+            self.record_status(target, f"{request.method} {path}", type(e).__name__)
+            self.log(path=route.name, error=type(e).__name__)
             if request.transport is None or request.get(STARTED):
                 raise
             return web.json_response({"type": "error", "error": {
                 "type": "api_error", "message": f"Zytto: provider unreachable ({type(e).__name__})"}}, status=502)
 
-    async def reply(self, request: web.Request, up: aiohttp.ClientResponse, as_json: bool) -> web.StreamResponse:
-        headers = [(k, v) for k, v in up.headers.items() if k.lower() not in HOP]
-        if up.status != 200 or request.method == "HEAD":
-            return web.Response(status=up.status, headers=headers, body=await up.read())
-        if up.content_type != "text/event-stream":
-            raw = await up.read()
-            if request.method == "POST" and up.content_type == "application/json":
-                message = json.loads(raw)
-                if REPLY_FILE in request and isinstance(message, dict):
-                    with request[REPLY_FILE].open("a", encoding="utf-8", newline="\n") as copy:
-                        for block in message.get("content") or []:
-                            copy.write(f"[{block.get('type')}] {block.get('name', '')} " + (block.get("text") or (
-                                json.dumps(block["input"], ensure_ascii=False) if "input" in block else "")) + "\n")
-                raw = json.dumps(await asyncio.to_thread(restore_message, message, self.engine, as_json), ensure_ascii=False).encode()
-            return web.Response(status=200, headers=headers, body=raw)
+    async def checked(self, route: Route, raw: bytes, call: str) -> tuple[bytes | None, bool, Path | None]:
+        """(what may be sent, is the answer a JSON document, its copy in the log). Any exception means that nothing may be sent."""
+        if not route.model:
+            if not route.check or not raw:
+                return None, False, None
+            body = json.loads(raw)
+            if not isinstance(body, dict):
+                raise Blocked("expected a JSON object")
+            route.check(body)
+            return json.dumps(body).encode(), False, None
+        started, scanned = time.monotonic(), self.engine.scanned_chars
+        body = json.loads(raw)
+        counts = await asyncio.to_thread(self.adapter.anonymize, body, self.engine, self.allow_images)
+        took = time.monotonic() - started
+        if self.preview:
+            await asyncio.to_thread(self.preview, body)
+        payload, as_json = json.dumps(body).encode(), self.adapter.replies_in_json(body)
+        self.count += 1
+        target = self.save_request(payload, call)
+        self.log(path=route.name, checked=self.count, check_ms=round(took * 1000), new_chars=self.engine.scanned_chars - scanned,
+                 hidden=self.engine.stats(), **counts)
+        return payload, as_json, target
 
+    async def reply(self, request: web.Request, route: Route, up: aiohttp.ClientResponse, as_json: bool, target: Path | None) -> web.StreamResponse:
+        headers = [(k, v) for k, v in up.headers.items() if k.lower() not in HOP]
+        if up.status != 200 or not route.model:
+            raw = await up.read()
+            if up.status == 200 and route.diagnose:
+                try:
+                    self.log(path=route.name, **route.diagnose(json.loads(raw)))
+                except (ValueError, TypeError, AttributeError):
+                    self.log(path=route.name, failed="diagnosis")
+            return web.Response(status=up.status, headers=headers, body=raw)
+        # The reply as the provider wrote it, placeholders included.
+        with (target.with_suffix(".reply.txt").open("w", buffering=1, encoding="utf-8", newline="\n") if target else nullcontext()) as copy:
+            if up.content_type == "text/event-stream":
+                return await self.stream(request, up, headers, as_json, copy)
+            raw = await up.read()
+            try:
+                message = json.loads(raw)
+            except ValueError:  # it can only hold placeholders
+                return web.Response(status=200, headers=headers, body=raw)
+            if copy:
+                copy.write(self.adapter.transcript(message))
+            restored = await asyncio.to_thread(self.adapter.restore, message, self.engine, as_json)
+            return web.Response(status=200, headers=headers, body=json.dumps(restored, ensure_ascii=False).encode())
+
+    async def stream(self, request: web.Request, up: aiohttp.ClientResponse, headers: list, as_json: bool, copy) -> web.StreamResponse:
         out = web.StreamResponse(status=200, headers=headers)
         await out.prepare(request)
         request[STARTED] = True
-        restorer, buffer, last_write = StreamRestorer(self.engine, as_json), b"", time.monotonic()
-        # The reply as the provider wrote it, placeholders included.
-        copy = request[REPLY_FILE].open("a", buffering=1, encoding="utf-8", newline="\n") if REPLY_FILE in request else None
-        async def emit(event: bytes) -> None:
+        adapter, stream, buffer, last_write = self.adapter, self.adapter.stream(self.engine, as_json), b"", time.monotonic()
+
+        async def ping() -> None:
+            """Held-back text must not look like a dead connection."""
             nonlocal last_write
-            data = b"\n".join(line[5:].strip() for line in event.split(b"\n") if line.startswith(b"data:"))
-            if not data:
+            if adapter.ping and time.monotonic() - last_write > 2:
+                await out.write(adapter.event(adapter.ping))
+                last_write = time.monotonic()
+
+        async def emit(event: bytes, last: bool = False) -> None:
+            nonlocal last_write
+            data = b"\n".join(line[5:].strip() for line in event.splitlines() if line.startswith(b"data:"))
+            try:
+                item = json.loads(data)
+            except ValueError:  # such as [DONE] or a comment: it can only hold placeholders
+                if last and data != b"[DONE]":
+                    self.log(incomplete=True)
+                else:
+                    await out.write(event + b"\n\n")
                 return
-            data = json.loads(data)
             if copy:
-                block, delta = data.get("content_block") or {}, data.get("delta") or {}
-                if block.get("type"):
-                    copy.write(f"[{block['type']}] {block.get('name', '')} ")
-                if data.get("type") == "content_block_stop":
-                    copy.write("\n")
-                copy.write(delta.get("text") or delta.get("partial_json") or "")
-            if data.get("type") == "content_block_stop":  # may look up the target window
-                job = asyncio.ensure_future(asyncio.to_thread(restorer.feed, data))
-                while not (await asyncio.wait({job}, timeout=2))[0]:
-                    await out.write(sse({"type": "ping"}))
-                items = job.result()
-            else:
-                items = restorer.feed(data)
-            for item in items:
-                await out.write(sse(item))
+                copy.write(adapter.transcript(item))
+            # In a thread: it may look up the target window, and other requests must not wait.
+            job = asyncio.ensure_future(asyncio.to_thread(stream.feed, item))
+            while not (await asyncio.wait({job}, timeout=2))[0]:
+                await ping()
+            for new in job.result():
+                await out.write(adapter.event(new))
                 last_write = time.monotonic()
 
         try:
@@ -216,22 +228,12 @@ class Proxy:
                 *events, buffer = re.split(rb"\r?\n\r?\n", buffer + piece)
                 for event in events:
                     await emit(event)
-                # Held-back tool arguments must not look like a dead connection.
-                if time.monotonic() - last_write > 2:
-                    await out.write(sse({"type": "ping"}))
-                    last_write = time.monotonic()
-        except (aiohttp.ClientError, asyncio.TimeoutError):
-            for item in restorer.rest():
-                await out.write(sse(item))
-            raise
-        if buffer.strip():
-            try:
-                await emit(buffer)
-            except ValueError:
-                pass
-        for item in restorer.rest():
-            await out.write(sse(item))
-        if copy:
-            copy.close()
+                await ping()
+            if buffer.strip():
+                await emit(buffer, last=True)
+        finally:  # also when the provider hangs up
+            if request.transport is not None:
+                for item in stream.rest():
+                    await out.write(adapter.event(item))
         await out.write_eof()
         return out

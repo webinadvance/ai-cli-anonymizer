@@ -9,9 +9,12 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from zytto import agy, watch
+from zytto import watch
+from zytto.adapters import agy
 from zytto.engine import Engine
-from zytto.claude_api import anonymize_request, restore_input
+from bench.through import agy_request, anonymize_request
+from zytto.adapters.claude import restore_input
+from zytto.adapters import load
 from zytto.proxy import Proxy
 
 
@@ -88,8 +91,8 @@ class WatchTests(unittest.TestCase):
                     "request": {"contents": [{"parts": [{"text": tag, "other": 1}]}]},
                     "messages": [{"content": [tag, tag]}], "other": "\033[2J"}
             payload = json.dumps(body).encode()
-            a = Proxy(engine, bodies=root/"A")
-            b = Proxy(engine, bodies=root/"B")
+            a = Proxy(engine, load("claude"), bodies=root/"A")
+            b = Proxy(engine, load("agy"), bodies=root/"B")
             a.save_request(payload)
             b.save_request(payload)
             time.sleep(0.05)  # the clock of Windows moves in steps of 16 ms
@@ -150,7 +153,7 @@ class MailTests(unittest.TestCase):
                         body["contents"] += [
                             {"role":"model", "parts":[{"functionCall":{"id":"a","name":"call_mcp_tool","args":args(search,call)}}]},
                             {"role":"user", "parts":[{"functionResponse":{"id":"a","name":"call_mcp_tool","response":{"output":mail}}}]}]
-                    agy.scan(body, e)
+                    agy_request(body, e)
                 else:
                     body = {"messages": [{"role":"user","content":prompt}]}
                     if call:

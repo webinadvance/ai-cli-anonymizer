@@ -1,0 +1,18 @@
+"""One request through an adapter, as the proxy does it, for tests and benchmarks."""
+from zytto import adapters
+
+
+def anonymize_request(body, engine, allow_images=False):
+    adapters.load("claude").anonymize(body, engine, allow_images)
+    return body
+
+
+def agy_request(body, engine):
+    return adapters.load("agy").anonymize(body, engine)
+
+
+def claude_at(url):
+    """The adapter of Claude Code with an invented provider."""
+    adapter = type(adapters.load("claude"))()
+    adapter.upstream = url
+    return adapter

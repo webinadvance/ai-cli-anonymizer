@@ -7,7 +7,8 @@ from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from zytto import agy, cli, scan
+from zytto import cli, scan
+from zytto.adapters import agy, claude
 from zytto.engine import Engine
 from bench import corpus, e2e, requests
 
@@ -82,7 +83,7 @@ class ReleaseTests(TestCase):
                     self.assertEqual("".join(p["text"] for p in parts[:-1]), expected)
 
     def test_default_no_gmail(self):
-        cli.claude_command("claude", [], "http://localhost", self.root)
+        claude.ADAPTER.command("claude", [], "http://localhost", self.root)
         self.assertNotIn("gmail-local", (self.root/"mcp.json").read_text())
         self.assertFalse(self.engine.gmail_enabled)
         self.assertIsNone(self.engine.approve)

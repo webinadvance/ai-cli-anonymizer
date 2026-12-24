@@ -3,7 +3,8 @@ import json
 import os
 import unittest
 
-from zytto.agy import scan, restore, command, Blocked
+from bench.through import agy_request as scan
+from zytto.adapters.agy import ADAPTER, Blocked, restore
 from zytto.engine import Engine
 from tests.test_files import PDFS
 
@@ -38,8 +39,8 @@ class AgyTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             scan({"contents": [{"parts": [{"fileData": {}}]}]}, self.engine)
         with self.assertRaises(SystemExit):
-            command("agy", ["--remote-agent"], "url")
-        args, env = command("agy", [], "url")
+            ADAPTER.check(["--remote-agent"], {}, set())
+        args, env = ADAPTER.command("agy", [], "url", None)
         self.assertIn("--no-server", args)
         self.assertEqual(env["CLOUD_CODE_URL"], "url")
 
@@ -69,11 +70,11 @@ class AgyTests(unittest.TestCase):
     def test_log_folder_recreated(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
-        from zytto.agy import AgyProxy
+        from zytto.proxy import Proxy
         with TemporaryDirectory() as root:
             folder = Path(root) / "session"
             folder.mkdir()
-            proxy = AgyProxy(self.engine, bodies=folder)
+            proxy = Proxy(self.engine, ADAPTER, bodies=folder)
             folder.rmdir()
             target = proxy.save_request({"contents": []})
             self.assertEqual(json.loads(target.read_text()), {"contents": []})
