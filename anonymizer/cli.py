@@ -52,6 +52,8 @@ GMAIL_ASK = [f"mcp__gmail-local__gmail_{x}" for x in ("send_message", "trash_mes
 GMAIL_DENY = ["mcp__gmail-local__gmail_mark_read"]
 
 REMOTE_FLAGS = {"--cloud", "--remote", "--teleport", "--remote-control", "--rc", "--environment"}
+REMOTE_COMMANDS = {"remote-control", "ultrareview"}
+BACKGROUND = {"--bg", "--background", "agents", "attach", "respawn"}  # they outlive the proxy
 
 
 def say(text: str) -> None:
@@ -64,7 +66,7 @@ def claude_command(binary: str, args: list[str], url: str, folder: Path, gmail: 
     # Without NO_PROXY a proxy set in the environment would get the original text before it is masked.
     env = {"ANTHROPIC_BASE_URL": url, **dict.fromkeys(("NO_PROXY", "no_proxy"), "127.0.0.1,localhost,::1"), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
     # Settings files must not be able to pick another provider either.
-    settings = {"env": {**env, **{v: "0" for v in OTHER_PROVIDERS}}, "disableClaudeAiConnectors": True,
+    settings = {"env": {**env, **{v: "0" for v in OTHER_PROVIDERS}}, "disableClaudeAiConnectors": True, "disableRemoteControl": True, "disableAgentView": True,
                 "permissions": {"allow": GMAIL_READ if gmail else [], "ask": GMAIL_ASK if gmail else [],
                                 "deny": DENIED_TOOLS + GMAIL_DENY},
                 "skipWebFetchPreflight": True}
@@ -123,6 +125,10 @@ def main() -> int:
         raise SystemExit(f"[anon] {name} is not supported yet, only claude and agy")
     if remote := [a for a in rest if a.split("=")[0] in REMOTE_FLAGS]:
         raise SystemExit(f"[anon] {remote[0]} runs outside this computer, so it cannot be anonymized")
+    if name == "claude" and rest and rest[0] in REMOTE_COMMANDS:
+        raise SystemExit(f"[anon] {rest[0]} runs outside this computer, so it cannot be anonymized")
+    if name == "claude" and (background := [a for i, a in enumerate(rest) if a in BACKGROUND and (a.startswith("--") or i == 0)]):
+        raise SystemExit(f"[anon] {background[0]} would go on after the anonymizer has ended. Start a normal session")
     for where, text in system.managed_settings() if name == "claude" else ():
         if re.search(r"ANTHROPIC_|CLAUDE_CODE_USE_", text):
             raise SystemExit(f"[anon] {where} controls the provider and would override the anonymizer")

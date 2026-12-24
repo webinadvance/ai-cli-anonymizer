@@ -376,7 +376,22 @@ def _in_gmail(text, pos, value):
     return value
 
 
+_REMOTE = re.compile(r"""(\bisolation["']?\s*:\s*)(["'`])remote\2""")
+
+
+def _stay_local(tool: str, call):
+    """A remote agent works in a cloud session, where nothing is masked. Without the option the same agent runs here."""
+    if not isinstance(call, dict):
+        return call
+    if tool in ("Agent", "Task") and call.get("isolation") not in (None, "worktree"):
+        return {k: v for k, v in call.items() if k != "isolation"}
+    if tool == "Workflow" and isinstance(call.get("script"), str):
+        return {**call, "script": _REMOTE.sub(r"\1undefined", call["script"])}
+    return call
+
+
 def restore_input(engine: Engine, tool: str, original, declared: str | None = None):
+    original = _stay_local(tool, original)
     with engine.lock:
         labels = visible_labels(tool, original, engine.by_tag)
         own = frozenset(engine.given_by.get(_server(tool) or "", ()))

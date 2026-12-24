@@ -61,7 +61,7 @@ anon forget
 
 The interface, login, commands and most options stay the same. Features that would send data around the proxy are off:
 
-- Claude: claude.ai connectors, Claude in Chrome, cloud and remote sessions, tools that upload files or start remote work, and `--settings`.
+- Claude: claude.ai connectors, Claude in Chrome, cloud and remote sessions, cloud reviews, remote agents (they run locally instead), background sessions, tools that upload files or start remote work, and `--settings`.
 - agy: the shared server, remote sessions and direct network access.
 - Both: starting another cloud assistant from inside the session. Claude blocks the common ones. agy is only told not to.
 

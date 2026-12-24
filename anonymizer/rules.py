@@ -166,7 +166,7 @@ RULES = [
     ("ID", re.compile(r"(?<![\w ])(?:[A-ZÀ-Þ] ){4,}[A-ZÀ-Þ](?![\w]| [A-ZÀ-Þ]\b)"), 0, _spelled_out),
     ("PHONE", re.compile(r"(?i)\b(?:(?:zero|uno|due|tre|quattro|cinque|sei|sette|otto|nove|one|two|three|four|five|six|seven|eight|nine)\b[\s,.-]*){6,}(?<=\w)"), 0, None),
     ("EMAIL", re.compile(r"(?i)\b\w+(?:\s+(?:punto|dot|trattino|underscore)\s+\w+){0,4}\s+(?:chiocciola|\(?at\)?)\s+[\w-]+(?:\s+(?:punto|dot)\s+\w+){1,3}"), 0, None),
-    ("EMAIL", re.compile(r"(?<![\w.+-])[\w.+-]+[@\uff20](?:[\w-]+\.)+[A-Za-z][\w-]+"), 0, None),
+    ("EMAIL", re.compile(r"(?<![\w.+-])[\w.+-]+(?:[@\uff20]|%40|(?i:&#64;|&#x40;|&commat;|[ \t]?\[at\][ \t]?|\(at\)))(?:[\w-]+\.)+[A-Za-z][\w-]+"), 0, None),
     ("IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?:[ \u00a0\u202f]?[A-Z0-9]){11,30}\b"), 0, None),  # check applied in _iban
     ("CF", re.compile(rf"\b[A-Z]{{6}}{_CF_D}{{2}}[A-EHLMPRST]{_CF_D}{{2}}[A-Z]{_CF_D}{{3}}[A-Z]\b", re.I), 0, valid_cf),
     ("CARD", re.compile(r"(?<![\d.])[2-6](?:(?:[ -]|\r?\n)?\d){12,18}(?![\d.])"), 0, luhn),

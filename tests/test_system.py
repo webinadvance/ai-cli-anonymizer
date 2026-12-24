@@ -237,6 +237,34 @@ class SystemTests(unittest.TestCase):
                             self.assertNotIn(word, sent)
                         self.assertEqual(engine.restore(sent), text)
 
+    def test_agents_stay_on_this_computer(self):
+        engine = Engine([], b"k" * 32)
+        tag = engine._tag("PERSON", "Elena Bertolazzi")
+        self.assertEqual(restore_input(engine, "Agent", {"prompt": tag, "isolation": "remote"}), {"prompt": "Elena Bertolazzi"})
+        self.assertEqual(restore_input(engine, "Agent", {"prompt": "x", "isolation": "worktree"}), {"prompt": "x", "isolation": "worktree"})
+        for option in ("isolation: 'remote'", '"isolation":"remote"', "isolation : `remote`"):
+            script = restore_input(engine, "Workflow", {"script": f"agent('x', {{{option}, model: 'haiku'}})"})["script"]
+            self.assertNotIn("remote", script)
+            self.assertIn("model: 'haiku'", script)
+        for args in (["--bg", "x"], ["-p", "x", "--background"], ["agents"], ["ultrareview"], ["remote-control"], ["--cloud", "x"]):
+            with self.subTest(args), patch.object(sys, "argv", ["anon", "claude", "--no-review", *args]), patch.object(cli, "load_engine", side_effect=AssertionError), \
+                    self.assertRaisesRegex(SystemExit, "cannot be anonymized|after the anonymizer has ended"):
+                cli.main()
+
+    def test_emails_in_links_and_pages(self):
+        for text in ("?to=elena.bz%40postaprova.test&x=1", "elena.bz&#64;postaprova.test", "elena.bz&#x40;postaprova.test", "elena.bz [at] postaprova.test", "elena.bz(at)postaprova.test"):
+            with self.subTest(text):
+                engine = Engine([], b"k" * 32)
+                body = {"messages": [{"role": "user", "content": text}]}
+                anonymize_request(body, engine)
+                sent = body["messages"][0]["content"]
+                self.assertNotIn("elena", sent)
+                self.assertNotIn("postaprova", sent)
+                self.assertEqual(engine.restore(sent), text)
+        body = {"messages": [{"role": "user", "content": "look (at) file.name and 100%40.5 @decorator a[at]b"}]}
+        anonymize_request(body, Engine([], b"k" * 32))
+        self.assertEqual(body["messages"][0]["content"], "look (at) file.name and 100%40.5 @decorator a[at]b")
+
     def test_lock_between_processes(self):
         with tempfile.TemporaryDirectory() as d:
             counter = Path(d, "n")
