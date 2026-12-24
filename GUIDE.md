@@ -170,6 +170,7 @@ Without `--print` it writes the results into the README, this guide and `bench/p
   - names its tools `gmail_list_labels`, `gmail_search_messages`, `gmail_get_message` and `gmail_get_thread`. These run without asking. If it also has `gmail_send_message` and `gmail_trash_messages`, Claude asks you each time. `gmail_mark_read` is always refused
 
   Other programs called `gmail-readonly-mcp` exist and may name their tools differently. What the connector returns is masked before the AI gets it. Gmail itself receives the real search terms and message IDs.
+- **Other MCP servers** that you set up in Claude Code already work without an option, and what they return is masked. But a server gets back only the real values that it returned itself. If you ask for John Smith, its search receives the placeholder and finds nothing. Planned: let you choose what each server may receive, so that any connector works like Gmail does here.
 - For agy, the optional adapter expects an installation at `~/.local/share/gmail-readonly-mcp` with its own Python environment and server.py exporting the four read tools listed in gmail_agy.py. Register it once. The server entry persists. It exposes no tools without the opt-in environment flag.
 
 ```sh

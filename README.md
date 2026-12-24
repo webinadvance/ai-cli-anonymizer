@@ -90,6 +90,8 @@ zytto claude --zytto-strict --zytto-preview "Summarize medical-report.pdf"
 zytto claude --zytto-gmail "Find the last email from John Smith and write a reply"
 ```
 
+*Planned: the same for any MCP server, not only Gmail. [What works today](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#optional-integrations).*
+
 **See it with your own eyes.** Watch what really leaves your computer, in two terminals:
 
 ```sh
