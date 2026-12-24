@@ -70,8 +70,11 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(err.getvalue().count("could not be deleted"), 2)
 
     def test_a_log_that_cannot_be_locked_is_not_started(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(watch.system, "exclusive", side_effect=OSError(95, "not supported")):
+            with self.assertRaisesRegex(SystemExit, "created or locked"):
+                watch.new_log(Path(d, "bodies"))
         with tempfile.TemporaryDirectory() as d, patch.object(watch, "_hold", return_value=None):
-            with self.assertRaisesRegex(SystemExit, "cannot be locked"):
+            with self.assertRaisesRegex(SystemExit, "created or locked"):
                 watch.new_log(Path(d, "bodies"))
             self.assertEqual(list(Path(d, "bodies").iterdir()), [])
 

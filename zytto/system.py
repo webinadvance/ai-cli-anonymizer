@@ -1,6 +1,7 @@
 """What differs between Linux, macOS and Windows."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 import plistlib
@@ -61,7 +62,9 @@ def exclusive(path: Path):
             try:
                 msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
                 break
-            except OSError:
+            except OSError as e:
+                if e.errno not in (errno.EACCES, errno.EDEADLK):  # not held by another session: waiting would never end
+                    raise
                 time.sleep(0.05)
         try:
             yield

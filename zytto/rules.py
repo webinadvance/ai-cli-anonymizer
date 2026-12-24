@@ -295,9 +295,10 @@ def _mrz(text: str) -> list[tuple[int, int]]:
 
 # The models find these too, but a number that says what it is needs no guess.
 _DOCUMENT = re.compile(
-    r"(?i:\b(?:passport|passaporto|carta d['\u2019 ]identit\u00e0|identity card|id card|patente(?: di guida)?|driv(?:er|ing)(?:['\u2019]?s)? licen[cs]e|permesso di soggiorno|residence permit|"
-    r"ssn|social security|dni|nie|national insurance|ni number|bsn|pesel|steuer-id|tessera sanitaria|personalausweis|reisepass|passeport)\b)"
-    r"(?i:[ \t]{0,3}(?:/[ \t]{0,3}[a-z]+)?[ \t]{0,3}(?:number|numero|num\.?|nummer|no\.?|nr\.?|n\.?[\u00b0\u00ba]?|#))?[ \t]{0,3}(?:is|\u00e8)?[ \t]{0,3}[:=]?\s{0,3}"
+    r"(?i:\b(?:passport|passaporto|carta d['\u2019 ]identit(?:\u00e0|a['\u2019]?)|identity card|id card|patente(?: di guida)?|driv(?:er|ing)(?:['\u2019]?s)? licen[cs]e|permesso di soggiorno|residence permit|"
+    r"ssn|social security|dni|nie|national insurance|ni number|bsn|pesel|steuer-id|tessera sanitaria|personalausweis|reisepass|passeport)(?![a-z])|passport(?=number|no\b))"
+    r"(?i:[ \t]{0,3}(?:/[ \t]{0,3}[a-z]+)?[ \t_-]{0,3}(?:number|numero|num\.?|nummer|no\.?|nr\.?|n\.?[\u00b0\u00ba]?|#))?"
+    r"(?:[ \t]{0,3}(?:is|\u00e8)?[ \t]{0,3}[:=]?\s{0,3}|\\?[\"']?\s{0,3}[:=]\s{0,3}\\?[\"'])"  # the second form: "passport_number": "YA1234567"
     r"([A-Z0-9](?:[ -]?[A-Z0-9]){5,19})(?![\w-])")
 
 STRUCTURED = {"EMAIL", "PHONE", "IBAN", "CF", "CARD", "PIVA"}

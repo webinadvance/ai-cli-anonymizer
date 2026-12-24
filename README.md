@@ -57,6 +57,18 @@ That's it. If a value is doubtful, a window asks you first. Both work as usual, 
 | `john.smith@example.com` | `EMAIL_3d0aba2b` |
 | `Blue-Harbor-42` | `SECRET_5afe6711` |
 
+## Images and PDFs stay on your computer
+
+By default, the AI never gets the image, screenshot or PDF itself. Zytto reads it **on your computer** and sends only the masked text. If it can't be read, it is held back.
+
+| | Without Zytto | With Zytto |
+|---|---|---|
+| What the AI gets | The whole file | Only its text, masked |
+| Faces, signatures, photos | Visible | Never sent |
+| Layout, colors, charts | Visible | Lost |
+
+Does the AI need to see the picture, such as a design or a chart? `zytto claude --zytto-images` sends images and PDFs **as they are, unchecked**, for that session.
+
 ## Options
 
 | Command | What it does |

@@ -95,19 +95,17 @@ def _delete_ended(folder) -> bool:
     return True
 
 
-def new_log(root):
-    """(folder for the requests of this session, what keeps it). Logs are plain text, so those of ended sessions are deleted."""
+def _new_log(root):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     unmarked = 0
     with system.exclusive(root.with_suffix(".lock")):  # two sessions may start at the same time
         folder = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=root))
         try:
-            held = _hold(folder)
-        except OSError:
-            held = None
-        if not held:  # the next session would take it for an ended one
+            if not (held := _hold(folder)):
+                raise BlockingIOError(errno.EAGAIN, "in use")
+        except OSError:  # without a lock the next session would take it for an ended one
             shutil.rmtree(folder, ignore_errors=True)
-            raise SystemExit(f"[zytto] The log in {root} cannot be locked on this disk. Start without --zytto-log")
+            raise
         for old in [d for d in root.iterdir() if d.is_dir() and not d.is_symlink() and d != folder]:
             try:
                 unmarked += not _delete_ended(old)
@@ -116,6 +114,14 @@ def new_log(root):
     if unmarked:
         print(f"[zytto] {unmarked} logs of older versions are still there. To delete them, close all sessions and run: zytto watch --clear", file=sys.stderr)
     return folder, held
+
+
+def new_log(root):
+    """(folder for the requests of this session, what keeps it). Logs are plain text, so those of ended sessions are deleted."""
+    try:
+        return _new_log(root)
+    except OSError as e:
+        raise SystemExit(f"[zytto] The log in {root} cannot be created or locked ({type(e).__name__}). Start without --zytto-log") from None
 
 
 def clear_logs():

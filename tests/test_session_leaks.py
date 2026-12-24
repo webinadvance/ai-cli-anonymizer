@@ -92,7 +92,7 @@ class SessionLeakTests(unittest.TestCase):
 
     def test_the_lines_for_machines_on_passports_and_id_cards(self):
         passport = "P<ITABERTOLAZZI<<ELENA<MARIA<<<<<<<<<<<<<<<<<<\nYA12345674ITA8501014F3001012<<<<<<<<<<<<<<04"
-        for text in (passport, passport.replace("<", "\u00ab"), passport.replace("<", "&lt;"), json.dumps({"mrz": passport}),
+        for text in (json.dumps("x\nP<ITABERTOLAZZI<<ELENAMARIAALESSANDRAGIOVANN"), json.dumps("x\nP <ITABERTOLAZZI<<ELENA<<<<<<<<<<<<<<<<<<<<<"), passport, passport.replace("<", "\u00ab"), passport.replace("<", "&lt;"), json.dumps({"mrz": passport}),
                      passport.replace("ITA8501", " ITA8501").replace("<<<<<<<<", "<<<< <<<<"),
                      "P<ITABERTOLAZZIKKELENAKMARIAKKKKKKKKKKKKKKKK\nYA12345674ITA8501014F3001012BRTLNE85A41H501Z04",
                      "C<ITACA12345AA4<<<<<<<<<<<<<<<\n8501014F3001012ITA<<<<<<<<<<<8\nBERTOLAZZI<<ELENA<<<<<<<<<<<<<"):
@@ -102,7 +102,8 @@ class SessionLeakTests(unittest.TestCase):
                 sent = e.anonymize_many([(f"Surname\nBERTOLAZZI\n\n{text}\n", False)])[0].partition("\n\n")[2]
                 self.assertNotRegex(sent, "BERTOLAZZI|ELENA|MARIA|12345|850101|300101|BRTLNE")
                 self.assertEqual(e.restore(sent), text + "\n")
-        for text in ("Passport No.\nYA1234567", "Carta d'identità n. CA12345AA", "SSN: 536-22-1234", "DNI 12345678Z"):
+        for text in ("Passport No.\nYA1234567", "Carta d'identità n. CA12345AA", "SSN: 536-22-1234", "DNI 12345678Z", "Carta d'identita n. CA12345AA",
+                     '{"passport": "YA1234567"}', '{\\"passport_number\\": \\"YA1234567\\"}', "passportNumber='YA1234567'", "passport_no: YA1234567"):
             self.assertEqual([s.label for s in rules.detect(text)], ["PASSPORT"], text)
         for code in ("<<<<<<< HEAD\nfoo\n>>>>>>> BRANCH", "std::cout << VALUE << OTHER << std::endl;", "X = A<<B<<C<<D<<E<<F<<G<<H", "cat <<EOF > FILE.TXT",
                      "npm install passport-google-oauth20", "\u00abBUONGIORNO A TUTTI\u00bb \u00abCIAO\u00bb"):

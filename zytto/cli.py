@@ -187,6 +187,8 @@ def main() -> int:
     review = "--no-review" not in options
     if "--zytto-strict" in options and not review:
         raise SystemExit("[zytto] strict mode needs the review, so it cannot be combined with --no-review")
+    if "--zytto-strict" in options and "--zytto-images" in options:
+        raise SystemExit("[zytto] strict mode cannot send unchecked attachments")
     if review or "--zytto-preview" in options:
         if problem := system.window_problem():
             raise SystemExit(f"[zytto] {problem}. Use --no-review to mask automatically without questions")
@@ -211,8 +213,6 @@ def main() -> int:
     engine, key = load_engine()
     engine.gmail_enabled = gmail
     engine.strict = "--zytto-strict" in options
-    if engine.strict and "--zytto-images" in options:
-        raise SystemExit("[zytto] strict mode cannot send unchecked attachments")
     if engine.strict:
         say("strict privacy enabled")
     if to_scan and not scan.scan(engine, [Path(x).expanduser() for x in to_scan], key, say):

@@ -159,7 +159,7 @@ def run_all(todo, what):
         except OSError as e:
             failed = type(e).__name__
         if failed and failed not in ALREADY_THERE:
-            print(f"This did not work ({failed}). Everything else still does. Install {what} yourself, or try again with zytto setup --documents.")
+            print(f"This did not work ({failed}). Everything else still does. Install {what} yourself, or run the same command again.")
             return
     if todo and WINDOWS:
         print("They work in new terminals.")

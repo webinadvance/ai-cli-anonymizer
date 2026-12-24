@@ -17,7 +17,7 @@ body:
     attributes:
       label: Invented example
       description: The whole sentence or line, because the words around a value matter.
-      placeholder: "Refund for Elena Bertolazzi, customer code QX-4471-B"
+      placeholder: "Refund for Elena Bertolazzi, passport YA1234567"
       render: text
     validations:
       required: true
@@ -25,7 +25,7 @@ body:
     id: expected
     attributes:
       label: Which part, and what is it?
-      placeholder: QX-4471-B is a customer code
+      placeholder: YA1234567 is a passport number
     validations:
       required: true
   - type: input
