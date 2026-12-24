@@ -161,6 +161,11 @@ class SessionLeakTests(unittest.TestCase):
         e = self.engine(secrets=["secret_f", "inancial1"])
         self.assertNotIn("nancial", privacy.mask_leaks(e.anonymize_many([("see secret_\ufb01nancial1 here", False)])[0], e))
 
+    def test_a_password_of_symbols_hides_only_itself(self):
+        e = self.engine(secrets=["\uff0a" * 6])
+        self.assertEqual(e.anonymize_many([("wait ****** here", False)])[0], "wait ****** here")
+        self.assertNotIn("\uff0a", e.anonymize_many([("password: " + "\uff0a" * 6, False)])[0])
+
     def test_a_choice_inside_a_chain_of_values(self):
         e = self.engine({"Elena Li": "PERSON"})
         for value in ("Start Alpha", "Alpha Beta Elena Li Gamma", "Beta Elena"):

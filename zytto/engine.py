@@ -132,6 +132,12 @@ def _beyond(known: list[Span], spans: list[Span]) -> list[Span]:
     return out
 
 
+def _normal(value: str) -> str:
+    """The usual characters of a value. Not for one of symbols only: six full-width stars would hide every ******."""
+    normal = unicodedata.normalize("NFKC", value)
+    return normal if any(c.isalnum() for c in normal) else value
+
+
 def _overlapping(rx: re.Pattern, text: str, known: list[Span]) -> list[Span]:
     r"""known, and what begins inside one of them: in C:\Users\Elena Bertolazzi both the path to Elena and the full name count."""
     out, reach = [], 0
@@ -245,7 +251,7 @@ class Engine:
     def _tag(self, label: str, value: str) -> str:
         self.only_there.discard(value)  # found as a value of its own
         if label == "SECRET" and value and value not in self.secrets:
-            self.secrets |= {value, unicodedata.normalize("NFKC", value)}  # the same secret, however its accents are written
+            self.secrets |= {value, _normal(value)}  # the same secret, however its accents are written
             self._strong_rx = None
             self._verify_gen += 1
             self._forget(value)
@@ -361,7 +367,7 @@ class Engine:
     def _promote(self, value: str) -> None:
         """From now on hide this value everywhere, also in texts already checked."""
         if value and value not in self.strong:
-            self.strong |= {value, unicodedata.normalize("NFKC", value)}
+            self.strong |= {value, _normal(value)}
             self._strong_rx = None
             self._forget(value)
 

@@ -54,6 +54,10 @@ def _once(text: str) -> tuple[str, array, array]:
     return "".join(out), starts, ends
 
 
+def may_be_link(text: str) -> bool:
+    return "%" in text and bool(_ESCAPES.search(text)) or "+" in text and bool(_PLUS.search(text))
+
+
 def _levels(text: str, once) -> list:
     """text and what is left when its escapes are read once, twice and three times. At each level a + can also be a space."""
     out, level = [], text

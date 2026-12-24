@@ -6,7 +6,7 @@ from functools import lru_cache
 
 from . import WINDOWS, rules
 
-from .policy import COMMON, PLACEHOLDER, _DOCUMENT, readings, unescaped
+from .policy import COMMON, PLACEHOLDER, _DOCUMENT, may_be_link, readings, unescaped
 
 _WORD = r"[A-ZÀ-Þ][^\W\d_]{2,}(?:['’-][^\W\d_]+)*"
 _TITLE = re.compile(r"\b(?i:dr|dott|prof|avv)\.?(?i:ssa\.?)?[ \t]+(" + _WORD + r")(?:[ ](" + _WORD + r"))?")
@@ -350,7 +350,9 @@ def verify(body, engine):
     all_text = text + ("\0" + "\0".join(v for _, v in int_fields) if int_fields else "")
     fields = str_fields + int_fields
     sec_rx, prot_rx = _verify_regexes(engine, secrets, protected)
-    whole = [normalize(v) for v in readings.__wrapped__(all_text)]  # the whole request is new each time: not worth keeping
+    links = "\0".join(v for _, v in str_fields if may_be_link(v))  # only these can be read in other ways
+    # The whole request is new each time: not worth keeping.
+    whole = [*dict.fromkeys([all_text, *(normalize(v) for v in readings.__wrapped__(clean(links)))] if links else [all_text])]
     if sec_rx and any(map(sec_rx.search, whole)):
         fail("sensitive value remaining in request", fields, lambda v: any(sec_rx.search(normalize(x)) for x in readings(clean(v))))
     if prot_rx and any(prot_rx.search(v.casefold()) for v in whole):
