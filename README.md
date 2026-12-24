@@ -7,7 +7,9 @@
 </picture>
 </h1>
 
-**Masks your private data before Claude Code and Antigravity CLI send it to the AI.**<br>
+### Your AI doesn't need to know who John Smith is
+
+Zytto masks private data on your computer before Claude Code and Antigravity CLI send it.<br>
 The AI works with placeholders. You see the real values.
 
 [![PyPI](https://img.shields.io/pypi/v/zytto?style=flat-square&labelColor=1b2240&color=22a5c4&label=pypi)](https://pypi.org/project/zytto/)
