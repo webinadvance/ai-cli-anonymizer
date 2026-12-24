@@ -27,6 +27,13 @@ curl -LsSf https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/webinadvance/ai-cli-anonymizer/main/install.ps1 | iex"
 ```
 
+This installs the `anon` command and two AI models that find private data together. Both run **on your computer**:
+
+| Model | Good at | Size |
+|---|---|---|
+| [Rizzo](https://huggingface.co/SoldaLabs/rizzo-pii-0.3B-onnx) | Italian data, names, phones, emails, documents | 0.6 GB |
+| [GLiNER2](https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi) | Names, companies, addresses, bank data, passwords | 1.2 GB |
+
 It asks if you also want PDFs and images. Run it again to update.
 
 ## Use
@@ -45,8 +52,8 @@ That's it. If a value is doubtful, a window asks you first. Both work as usual, 
 
 | Your file | What the AI sees |
 |---|---|
-| `Anna Verdi` | `PERSON_5a276416` |
-| `anna.verdi@example.com` | `EMAIL_3d0aba2b` |
+| `John Smith` | `PERSON_5a276416` |
+| `john.smith@example.com` | `EMAIL_3d0aba2b` |
 | `Blue-Harbor-42` | `SECRET_5afe6711` |
 
 ## Options
