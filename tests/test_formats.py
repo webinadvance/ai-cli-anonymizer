@@ -118,6 +118,20 @@ class AnthropicTests(unittest.TestCase):
 
 
 class GeminiTests(unittest.TestCase):
+    def test_sound_and_video_do_not_stop_the_session(self):
+        for mime in ("audio/wav", "video/mp4", None):
+            sound = {"inlineData": {"mimeType": mime, "data": "RWxlbmE="}}
+            body = {"contents": [{"role": "user", "parts": [dict(sound)]}, {"role": "user", "parts": [
+                {"functionResponse": {"name": "read_file", "response": {"output": "read"}, "parts": [dict(sound)]}}]}]}
+            AGY.anonymize(body, engine())
+            self.assertNotIn("RWxlbmE=", json.dumps(body))
+            self.assertIn("withheld", body["contents"][0]["parts"][0]["text"])
+            self.assertIn("withheld", body["contents"][1]["parts"][0]["functionResponse"]["response"]["attachment_text"])
+
+    def test_a_call_without_a_name(self):
+        reply = {"candidates": [{"content": {"parts": [{"functionCall": {"args": {"a": 1}}}]}}]}
+        self.assertEqual(AGY.restore(json.loads(json.dumps(reply)), engine()), reply)
+
     def test_empty_replies(self):
         for reply in ({"candidates": None}, {"response": {"candidates": [{"content": None, "finishReason": "STOP"}]}}, {"candidates": [{"content": {"parts": None}}]}, {"response": None}):
             AGY.restore(json.loads(json.dumps(reply)), engine())

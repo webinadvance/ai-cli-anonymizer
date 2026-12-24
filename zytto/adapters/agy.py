@@ -117,6 +117,7 @@ class Agy(Adapter):
         forbidden = {"--remote-agent", "--remote-control", "--server", "--hub", "--settings",
                      "--log-file", "--no-server", "server", "remote-control", "acp", "agentview"}
         prompts = {"-p", "--print", "--prompt", "-i", "--prompt-interactive"}
+        args = [re.sub(r"^-(?=[^-=]{2})", "--", a) for a in args]  # agy takes -remote-agent for --remote-agent
         own = [a for before, a in zip(["", *args], args) if before not in prompts]  # a prompt may say "server=localhost"
         if any((a.partition("=")[0] if a.startswith("-") else a) in forbidden for a in own):
             raise SystemExit("[zytto] use a local agy session without server or settings overrides")

@@ -39,8 +39,11 @@ class AgyTests(unittest.TestCase):
     def test_block(self):
         with self.assertRaises(Blocked):
             scan({"contents": [{"parts": [{"fileData": {}}]}]}, self.engine)
-        with self.assertRaises(SystemExit):
-            ADAPTER.check(["--remote-agent"], {}, set())
+        for args in (["--remote-agent"], ["-remote-agent"], ["-no-server=false"], ["-settings", "{}"], ["-p=hi", "-server"], ["-sandbox", "acp"]):
+            with self.assertRaises(SystemExit, msg=args):  # agy takes one dash for two
+                ADAPTER.check(args, {}, set())
+        for args in (["-p", "server"], ["-prompt", "-remote-agent"], ["-print=-server"], ["-c"], ["-model", "x", "-p=-hub"]):
+            ADAPTER.check(args, {}, set())
         args, env = ADAPTER.command("agy", [], "url", None)
         self.assertIn("--no-server", args)
         self.assertEqual(env["CLOUD_CODE_URL"], "url")

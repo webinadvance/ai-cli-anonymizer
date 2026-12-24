@@ -97,12 +97,15 @@ class _Collector(Collector):
         if key is None:
             return False
         data = node[key]
-        mime = data.get("mimeType", data.get("mime_type", ""))
+        if not isinstance(data, dict):
+            raise Blocked("invalid attachment")
+        mime = str(data.get("mimeType") or data.get("mime_type"))
         pdf = mime == "application/pdf"
-        if not pdf and not mime.startswith("image/"):
-            raise Blocked("unsupported attachment")
-        self.counts["pdf" if pdf else "images"] += 1
-        text = to_text({"type": "document" if pdf else "image", "source": {"type": "base64", "media_type": mime, "data": data.get("data")}})
+        if pdf or mime.startswith("image/"):
+            self.counts["pdf" if pdf else "images"] += 1
+            text = to_text({"type": "document" if pdf else "image", "source": {"type": "base64", "media_type": mime, "data": data.get("data")}})
+        else:  # sound, video: refusing it would stop the session for good, because the client sends it again every time
+            text = "[file withheld by the local anonymizer: only PDFs and images can be read]"
         if "withheld by the local anonymizer" in text:
             self.counts["unreadable"] += 1
         if dynamic:  # data of a tool: what stands beside the image stays
@@ -218,7 +221,7 @@ def _restore(obj, engine, tools, tails=None, replies=None, as_json=False):
                 ordered.append(part)
             call = part.get("functionCall") or part.get("function_call")
             if call and "args" in call:
-                call["args"] = tools.restore(engine, call["name"], call["args"])
+                call["args"] = tools.restore(engine, call.get("name") or "", call["args"])
         if tails is not None and (candidate.get("finishReason") or candidate.get("finish_reason")):
             flush()
             if replies is not None and idx in replies:
