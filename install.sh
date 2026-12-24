@@ -13,6 +13,10 @@ main() {
     if ! command -v uv >/dev/null; then
         echo "Installing uv, which manages the program and its Python..."
         curl -LsSf https://astral.sh/uv/install.sh | sh
+        if ! command -v uv >/dev/null; then
+            echo "uv could not be installed. Check the connection and try again." >&2
+            exit 1
+        fi
     fi
     if ! uv tool install --help | grep -q torch-backend; then
         echo "This uv is too old. Update it, for example with: uv self update" >&2
@@ -27,7 +31,7 @@ main() {
     else
         "$anon" setup "$@"
     fi
-    command -v anon >/dev/null || echo "Open a new terminal first."
+    echo "If anon is not found, open a new terminal."
 }
 
 main "$@"

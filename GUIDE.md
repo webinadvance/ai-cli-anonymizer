@@ -6,7 +6,7 @@ Local pseudonymization for Claude Code and agy on Linux, macOS and Windows. A lo
 
 ## Install
 
-Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM, with [uv](https://docs.astral.sh/uv/) and an authenticated Claude Code or agy CLI. The [README](README.md#install) has one install command for each system. It installs uv if needed, then the program, then runs `anon setup`.
+Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM, with an authenticated Claude Code or agy CLI. The [README](README.md#install) has one install command for each system. It installs [uv](https://docs.astral.sh/uv/) if needed, then the program, then runs `anon setup`.
 
 Interactive review opens a window, so it needs a graphical session and does not work over SSH. Linux needs one of Kitty, Alacritty, foot or xterm, and less for the preview. macOS opens Terminal. Windows opens a console window. Inside WSL, follow the Linux steps.
 

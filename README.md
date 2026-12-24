@@ -2,7 +2,7 @@
 
 # AI CLI Anonymizer
 
-**Mask private data before it reaches Claude Code or agy (Antigravity CLI).**<br>
+**Use Claude Code without sending your private data to the AI.**<br>
 The AI works with placeholders. You see the real values.
 
 [![PyPI](https://img.shields.io/pypi/v/ai-cli-anonymizer?label=PyPI)](https://pypi.org/project/ai-cli-anonymizer/)
@@ -12,6 +12,8 @@ The AI works with placeholders. You see the real values.
 </div>
 
 ## Install
+
+You need [Claude Code](https://code.claude.com/docs), signed in, and about 3 GB of disk and memory.
 
 **Linux and macOS**
 
@@ -33,7 +35,7 @@ It asks if you also want PDFs and images. Run it again to update.
 anon claude
 ```
 
-That's it. Claude Code works as always. If a value is doubtful, a window asks you first.
+That's it. If a value is doubtful, a window asks you first. Claude Code works as usual, except for [a few features](https://github.com/webinadvance/ai-cli-anonymizer/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
 
 <div align="center">
 

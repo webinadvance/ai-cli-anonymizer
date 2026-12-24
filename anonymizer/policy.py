@@ -146,9 +146,9 @@ _NETWORK = re.compile(
     r"(?!\.(?:txt|md|pdf|csv|tsv|log|docx?|odt|xlsx?|ods|eml|html?|json(?!\()|xml|ya?ml|toml|ini|db|sqlite3?)\b|/\w)"  # a document's or folder's name; upload.py may well upload
     r"|://|/dev/(?:tcp|udp)/|\bopenssl\s+s_client"
     # PowerShell, .NET and a file on another Windows computer
-    r"|(?i:\b(?:iwr|irm|invoke-(?:webrequest|restmethod|command)|start-bitstransfer|bitsadmin|certutil|send-mailmessage|test-(?:net)?connection|"
+    r"|(?i:\b(?:iwr|irm|invoke-(?:webrequest|restmethod|command)|start-bitstransfer|bitsadmin|certutil|send-mailmessage|test-(?:net)?connection|resolve-dnsname|osascript|"
     r"(?:new|enter)-pssession|new-psdrive|net\s+use|webclient|httpclient|tcpclient|udpclient|smtpclient|net\.(?:web|http|sockets|mail|ftp)\w*)\b"
-    r"|(?<![\w\\])\\\\[\w.-]+\\[\w$])")
+    r"|(?<![\w\\])\\\\[\w.-]+\\[\w$]|\bmailto:|\s-(?:computername|cimsession)\b)")
 
 
 def _strings(node) -> str:

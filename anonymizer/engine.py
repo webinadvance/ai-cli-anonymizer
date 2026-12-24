@@ -121,6 +121,20 @@ def _apart(spans: list[Span], taken: list[tuple[int, int]]) -> list[Span]:
     return out
 
 
+def _overlapping(rx: re.Pattern, text: str, known: list[Span]) -> list[Span]:
+    r"""known, and what begins inside one of them: in C:\Users\Elena Bertolazzi both the path to Elena and the full name count."""
+    out = []
+    for s in known:
+        out.append(s)
+        pos, end = s.start + 1, s.end
+        while pos < end and (m := rx.search(text, pos)) and m.start() < end:
+            if m.end() > end:
+                out.append(Span(m.start(), m.end(), s.label, "known"))
+                end = m.end()
+            pos = m.start() + 1
+    return out
+
+
 def _cut(s: Span, holes: list[tuple[int, int]]) -> list[Span]:
     """What is left of a span around the holes (sorted)."""
     parts, pos = [], s.start
@@ -398,7 +412,7 @@ class Engine:
             known_secrets = _apart([s for s in known if text[s.start:s.end] in self.secrets], tags)
             holes = [(s.start, s.end) for s in known_secrets]
             spans = [p for s in spans for p in _cut(s, holes)] + known_secrets
-            picked = [s for s in _apart(known, tags) if " ".join(text[s.start:s.end].split()).casefold() in self.chosen]
+            picked = [s for s in _apart(_overlapping(self._strong_rx, text, known), tags) if " ".join(text[s.start:s.end].split()).casefold() in self.chosen]
             spans = self._absorb(spans, picked)
             spans += _apart(known, tags + [(s.start, s.end) for s in spans])
         parts, pos = [], 0

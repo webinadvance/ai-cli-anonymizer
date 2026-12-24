@@ -10,7 +10,7 @@ function Install-Anonymizer {
     if (-not (Get-Command uv -ErrorAction Ignore)) {
         Write-Host 'Installing uv, which manages the program and its Python...'
         powershell -NoProfile -ExecutionPolicy Bypass -c 'irm https://astral.sh/uv/install.ps1 | iex'
-        if ($LASTEXITCODE) { throw 'uv could not be installed.' }
+        if (-not (Get-Command uv -ErrorAction Ignore)) { throw 'uv could not be installed. Check the connection and try again.' }
     }
     if (-not ((uv tool install --help) -match 'torch-backend')) { throw 'This uv is too old. Update it, for example with: uv self update' }
     $package = if ($env:ANON_PACKAGE) { $env:ANON_PACKAGE } else { 'ai-cli-anonymizer' }
@@ -20,7 +20,7 @@ function Install-Anonymizer {
     $answer = @(if ($Documents) { '--documents' } elseif ($NoDocuments) { '--no-documents' })
     & (Join-Path (uv tool dir --bin) 'anon.exe') setup @answer
     if ($LASTEXITCODE) { throw 'Setup is not complete. Run: anon setup' }
-    Write-Host 'Open a new terminal first.'
+    Write-Host 'Open a new terminal, then run: anon claude'
 }
 
 Install-Anonymizer

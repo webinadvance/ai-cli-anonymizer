@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from anonymizer import MACOS, WINDOWS, cli, scan, setup, system
-from anonymizer.claude_api import restore_input
+from anonymizer.claude_api import anonymize_request, restore_input
 from anonymizer.engine import Engine
 from anonymizer.shell import powershell_quote
 
@@ -220,6 +220,22 @@ class SystemTests(unittest.TestCase):
         engine = Engine([], b"k" * 32)
         tag = engine._tag("ID", r"D:\demo\work")
         self.assertEqual(restore_input(engine, "Read", {"file_path": rf"C:\x\{tag}\a.txt"}), {"file_path": r"D:\demo\work\a.txt"})
+
+    def test_a_full_name_as_home_folder(self):
+        """Also at the end of a text and where only the rules look, such as the description of a tool."""
+        for name in ("Elena Bertolazzi", "elena bertolazzi", "Marco De Zanotti"):
+            for base in ("C:\\Users\\", "/c/Users/", "/Users/", "/home/"):
+                for rest in ("", "/Documents", " and more", "'; dir"):
+                    with self.subTest(base + name + rest):
+                        engine = Engine([], b"k" * 32)
+                        engine.hide_always({name: "USERNAME"})
+                        text = "Folder: " + base + name + rest
+                        body = {"messages": [{"role": "user", "content": "hi"}], "tools": [{"name": "Bash", "description": text, "input_schema": {"type": "object"}}]}
+                        anonymize_request(body, engine)
+                        sent = body["tools"][0]["description"]
+                        for word in name.split():
+                            self.assertNotIn(word, sent)
+                        self.assertEqual(engine.restore(sent), text)
 
     def test_lock_between_processes(self):
         with tempfile.TemporaryDirectory() as d:
