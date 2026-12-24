@@ -11,7 +11,7 @@ Use Linux on x86_64 or aarch64, macOS on Apple silicon, or Windows on x64 or ARM
 Interactive review opens a window, so it needs a graphical session and does not work over SSH. Linux needs one of Kitty, Alacritty, foot or xterm, and less for the preview. macOS opens Terminal. Windows opens a console window. Inside WSL, follow the Linux steps.
 
 ```sh
-uv tool install git+https://github.com/webinadvance/ai-cli-anonymizer
+uv tool install ai-cli-anonymizer --python 3.12 --torch-backend cpu
 anon setup
 ```
 
@@ -19,7 +19,8 @@ anon setup
 
 | Task | Command |
 |---|---|
-| Update | `uv tool upgrade ai-cli-anonymizer`, then `anon setup` |
+| Update | `uv tool install --upgrade ai-cli-anonymizer --python 3.12 --torch-backend cpu`, then `anon setup` |
+| Install the latest code instead | `uv tool install git+https://github.com/webinadvance/ai-cli-anonymizer`, needs Git |
 | Uninstall | `uv tool uninstall ai-cli-anonymizer` |
 | Delete the models | Delete the folder `ai-cli-anonymizer` in the data folder |
 | Delete saved choices and logs | Delete the folder `cli-anonymizer` in the data folder |

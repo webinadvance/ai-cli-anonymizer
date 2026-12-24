@@ -53,7 +53,7 @@ Same interface, same commands, same login. You type real names and get real name
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, and a signed-in [Claude Code](https://code.claude.com/docs) or agy. PDFs and images also need Poppler and Tesseract:
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in [Claude Code](https://code.claude.com/docs) or agy. PDFs and images also need Poppler and Tesseract:
 
 | System | Document tools | Review window |
 |---|---|---|
@@ -64,14 +64,14 @@ You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, and
 Then, in any terminal:
 
 ```sh
-uv tool install git+https://github.com/webinadvance/ai-cli-anonymizer
+uv tool install ai-cli-anonymizer --python 3.12 --torch-backend cpu
 anon setup     # downloads about 1.9 GB of models, once
 anon claude
 ```
 
-`anon setup` tells you what is missing. Intel Macs are not supported, because PyTorch and ONNX Runtime no longer ship for them.
+`anon setup` tells you what is missing. Intel Macs are not supported, because PyTorch and ONNX Runtime no longer ship for them. `--torch-backend cpu` avoids several GB of NVIDIA libraries on Linux.
 
-To update, run `uv tool upgrade ai-cli-anonymizer`, then `anon setup`. Your models and saved choices stay.
+To update, run `uv tool install --upgrade ai-cli-anonymizer --python 3.12 --torch-backend cpu`, then `anon setup`. Your models and saved choices stay.
 
 ## Usage
 
