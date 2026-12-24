@@ -1,30 +1,34 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/icon.png" width="128" alt="Zytto: a white letter Z on a tile that is half teal and half purple">
-
-# Zytto
+<h1>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/logo-dark.svg">
+<img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/logo.svg" width="300" alt="Zytto">
+</picture>
+</h1>
 
 **Masks your private data before Claude Code and Antigravity CLI send it to the AI.**<br>
-The AI works with placeholders. You see the real values.<br>
-Beta: it finds most private data, [not all of it](https://github.com/webinadvance/zytto#how-much-it-catches).
+The AI works with placeholders. You see the real values.
 
-[![PyPI](https://img.shields.io/pypi/v/zytto?label=PyPI&color=blue)](https://pypi.org/project/zytto/)
-[![Tests](https://github.com/webinadvance/zytto/actions/workflows/test.yml/badge.svg)](https://github.com/webinadvance/zytto/actions/workflows/test.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/webinadvance/zytto/blob/main/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/zytto?style=flat-square&labelColor=1b2240&color=22a5c4&label=pypi)](https://pypi.org/project/zytto/)
+[![Tests](https://img.shields.io/github/actions/workflow/status/webinadvance/zytto/test.yml?branch=main&style=flat-square&labelColor=1b2240&label=tests)](https://github.com/webinadvance/zytto/actions/workflows/test.yml)
+[![Linux, macOS, Windows](https://img.shields.io/badge/runs_on-Linux_%7C_macOS_%7C_Windows-7b3fa8?style=flat-square&labelColor=1b2240)](https://github.com/webinadvance/zytto#install)
+[![License: MIT](https://img.shields.io/badge/license-MIT-7b3fa8?style=flat-square&labelColor=1b2240)](https://github.com/webinadvance/zytto/blob/main/LICENSE)
+
+<a href="https://github.com/webinadvance/zytto#install">Install</a> &nbsp;·&nbsp;
+<a href="https://github.com/webinadvance/zytto#use">Use</a> &nbsp;·&nbsp;
+<a href="https://github.com/webinadvance/zytto#how-it-works">How it works</a> &nbsp;·&nbsp;
+<a href="https://github.com/webinadvance/zytto#images-and-pdfs-stay-on-your-computer">Images and PDFs</a> &nbsp;·&nbsp;
+<a href="https://github.com/webinadvance/zytto#options">Options</a> &nbsp;·&nbsp;
+<a href="https://github.com/webinadvance/zytto#how-much-it-catches">Results</a> &nbsp;·&nbsp;
+<a href="https://github.com/webinadvance/zytto#limits">Limits</a> &nbsp;·&nbsp;
+<a href="https://github.com/webinadvance/zytto/blob/main/GUIDE.md">Guide</a>
 
 <img src="https://raw.githubusercontent.com/webinadvance/zytto/main/assets/how-it-works.gif" width="820" alt="Cartoon: a developer uses Claude Code as usual. A robot on their computer replaces a name, phone and password with placeholders. The AI cloud sees placeholders, and the reply comes back with the real name.">
 
+<sub>Beta: it finds most private data, <a href="https://github.com/webinadvance/zytto#how-much-it-catches">not all of it</a>.</sub>
+
 </div>
-
-## Contents
-
-- [Install](https://github.com/webinadvance/zytto#install)
-- [Use](https://github.com/webinadvance/zytto#use)
-- [How it works](https://github.com/webinadvance/zytto#how-it-works)
-- [Images and PDFs stay on your computer](https://github.com/webinadvance/zytto#images-and-pdfs-stay-on-your-computer)
-- [Options](https://github.com/webinadvance/zytto#options)
-- [How much it catches](https://github.com/webinadvance/zytto#how-much-it-catches)
-- [Limits](https://github.com/webinadvance/zytto#limits)
 
 ## Install
 
