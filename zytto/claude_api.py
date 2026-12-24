@@ -10,8 +10,8 @@ from .files import to_text
 from .policy import PLACEHOLDER
 from .privacy import OWN_NOTES, _PASS_TYPES, has_structured, verify
 from .rules import SECRET_KEY, _secret_value
-from .shared import (SHELL_NOTE, TYPING, Blocked, Collector, _canon, _in_json, _server, _texts, gmail_contacts, note_numbers, prepare_gmail,
-                     restore_input, split_safe)
+from .shared import (SHELL_NOTE, TYPING, Blocked, Collector, _canon, _in_json, _server, _texts, gmail_contacts, hide_identity,
+                     hide_windows, note_numbers, prepare_gmail, restore_input, split_safe)
 
 NOTE = ("Some names, contacts, IDs and secrets in this conversation are replaced by placeholders such as "
         "PERSON_1a2b3c4d or SECRET_5e6f7a8b. Treat each one as the real value and copy it exactly; never invent, "
@@ -106,6 +106,9 @@ def anonymize_request(body: dict, engine: Engine, allow_images: bool = False) ->
             prepare_gmail(engine, block)
     prompts = set()
     for message in body["messages"]:
+        for block in message["content"] if isinstance(message.get("content"), list) else ():
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                hide_windows(engine, block)
         c.content(message, "content")
         if message.get("role") == "user":
             content = message["content"]
@@ -123,6 +126,7 @@ def anonymize_request(body: dict, engine: Engine, allow_images: bool = False) ->
         if isinstance(body[key], str):
             c.text(body, key, False)
         elif isinstance(body[key], (dict, list)):
+            hide_identity(engine, body[key])
             c.strings(body[key], False)
     if isinstance(body.get("metadata"), dict):
         c.strings(body["metadata"], False)

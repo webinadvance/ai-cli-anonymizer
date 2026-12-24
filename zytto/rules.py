@@ -111,6 +111,11 @@ def _assigned_secret(m: re.Match) -> bool:
     return _secret_value(value)
 
 
+def _link_code(s: str) -> bool:
+    """A code nobody can guess, not words joined by hyphens."""
+    return sum(c.isdigit() for c in s) >= 2 and bool(re.search(r"[A-Za-z]", s)) and max(map(len, re.split(r"[_-]", s))) >= 16
+
+
 SHORT_CODE_KEY = re.compile(r"(?i)passw|pwd|(?:^|_)(?:pin|otp|cvv2?|cvc2?)(?:_?code)?$")
 # The one address that commit messages carry; anybody else there is a person.
 PUBLIC_EMAILS = {"noreply@anthropic.com"}
@@ -146,6 +151,9 @@ RULES = [
                           r"[\"']?\s*[:=]\s*(\"(?:\\.|[^\"\\\n])+\"|'(?:\\.|[^'\\\n])+'|[^\s\"',;&`]+)"), 1, _assigned_secret),
     ("SECRET", re.compile(r"(?m)^" + _LINE + r"[A-Z0-9_]{0,60}(?:PASSW(?:OR)?D|PASS|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY)[A-Z0-9_]{0,40}="
                           r"([^\s\"'#][^\s\"']*)"), 1, _env_secret),
+    # Whoever has such a link can use it: https://github.com/notifications/unsubscribe-auth/ADEC...
+    ("SECRET", re.compile(r"(?i)https?://[^\s\"'<>?#]{1,200}?/(?:unsubscribe|opt-?out|confirm|verify|verification|activate|activation|reset|password|invite|invitation|magic|login|signin|auth|token)"
+                          r"[a-z_-]{0,30}/([\w-]{20,}={0,2})(?![\w.-]*\.[a-z])"), 1, _link_code),
     ("SECRET", re.compile(r"(?i)authorization[\"']?\s*[:=]\s*[\"']?(?:basic|token|digest|bearer)\s+([\w.~+/=-]{8,})"), 1, None),
     ("SECRET", re.compile(r"(?i)\bcookie[\"']?\s*:[^\n]{0,500}?(?:sess\w{0,10}|sid|csrf\w{0,12}|token)=([\w%.-]{12,})"), 1, None),
     ("SECRET", re.compile(r"(?i)\b(?:session_?(?:id)?|sess|sid|csrf\w{0,12}|phpsessid|jsessionid|connect\.sid)=(?=[\w%.-]*\d)([\w%.-]{12,})"), 1, None),

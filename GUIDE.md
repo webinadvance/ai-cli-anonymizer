@@ -68,6 +68,10 @@ The interface, login, commands and most options stay the same. Features that wou
 - agy works with a Google account or a [Gemini API key](https://antigravity.google/docs/cli/install). Google Cloud credentials (ADC) and custom gateways are refused.
 - Both: starting another cloud assistant from inside the session. Claude blocks the common ones. agy is only told not to.
 
+Titles of open windows are hidden when computer use or `hyprctl` lists them, because a title can be a private page. What a window shows is only checked like any other text.
+
+The name of your repository stays visible, also when it holds the name of a client. To hide it, pick it in a review window or with `zytto scan`. Your account name on GitHub is masked.
+
 Placeholders can still appear in Claude's visible thinking, in commands that would send data over the network, and in place of secrets in shell commands.
 
 ## Inspect requests

@@ -21,8 +21,8 @@ from .policy import LOCAL_TOOLS, PLACEHOLDER
 from .proxy import Proxy, HOP, refuse
 from .rules import SHORT_CODE_KEY
 from .scan import Refused
-from .shared import (GMAIL_READ, SHELL_NOTE, TYPING, Blocked, Collector, _canon, _in_json, _texts, gmail_contacts, note_numbers, prepare_gmail,
-                     restore_input, schema_secrets, split_safe)
+from .shared import (GMAIL_READ, SHELL_NOTE, TYPING, Blocked, Collector, _canon, _in_json, _texts, gmail_contacts, hide_windows, note_numbers,
+                     prepare_gmail, restore_input, schema_secrets, split_safe)
 
 UPSTREAM = "https://daily-cloudcode-pa.googleapis.com"
 GEMINI = "https://generativelanguage.googleapis.com"
@@ -195,6 +195,11 @@ def _scan(body, request, engine):
     gmail = [(result, "\n".join(_texts(result))) for result in _gmail_results(request["contents"])] if engine.gmail_enabled else []
     for result, _ in gmail:
         prepare_gmail(engine, result)
+    for message in request["contents"]:
+        for part in message.get("parts") or [] if isinstance(message, dict) else ():
+            result = isinstance(part, dict) and (part.get("functionResponse") or part.get("function_response"))
+            if isinstance(result, dict):
+                hide_windows(engine, result)
     visit(body)
     prompts = set()
     for message in request["contents"]:

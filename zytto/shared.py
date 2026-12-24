@@ -171,6 +171,77 @@ def prepare_gmail(engine, result):
         engine.hide_always(ids)
 
 
+# Only lists of open windows have these beside a title: computer use and hyprctl -j.
+_WINDOW = re.compile(r"""["'](?:window_id|wm_class|initialTitle)\\*["']\s*:""")
+_TITLE_KEYS = ("title", "initialTitle", "window_title")
+_TITLE = re.compile(r"""(\\{0,3}")(?:title|initialTitle|window_title)\1\s*:\s*\1(.*?(?<!\\)(?:\\\\)*)\1""")
+_HYPRCTL = re.compile(r"(?m)^(?:Window [0-9a-f]+ -> (.+):|\s+(?:title|initialTitle): (.+?))[ \t\r]*$")  # hyprctl without -j
+
+
+def hide_windows(engine: Engine, result) -> None:
+    """The title of a window can be a private page or a document, in words that no model takes for personal data."""
+    titles: dict[str, str] = {}  # as written there -> placeholder
+
+    def note(raw: str) -> None:
+        if not raw.strip() or PLACEHOLDER.fullmatch(raw):
+            return
+        try:
+            real = json.loads(f'"{raw}"')
+        except ValueError:
+            real = raw
+        with engine.lock:
+            titles[raw] = titles[real] = engine._tag("ID", real)
+
+    def find(node) -> None:
+        if isinstance(node, str):
+            if _WINDOW.search(node):
+                for m in _TITLE.finditer(node):
+                    note(m[2])
+            if "initialTitle: " in node:
+                for m in _HYPRCTL.finditer(node):
+                    note(m[1] or m[2])
+        elif isinstance(node, dict):
+            if {"window_id", "wm_class", "initialTitle"} & node.keys():
+                for key in _TITLE_KEYS:
+                    if isinstance(node.get(key), str):
+                        note(node[key])
+            for value in node.values():
+                find(value)
+        elif isinstance(node, list):
+            for value in node:
+                find(value)
+
+    def replace(text: str) -> str:
+        text = _TITLE.sub(lambda m: m[0][:m.start(2) - m.start()] + titles.get(m[2], m[2]) + m[1], text)
+        if "initialTitle: " in text:
+            text = _HYPRCTL.sub(lambda m: m[0].replace(m[1] or m[2], titles.get(m[1] or m[2], m[1] or m[2])), text)
+        return long.sub(lambda m: titles[m[0]], text) if long else text
+
+    def put(node) -> None:
+        for key, value in list(node.items() if isinstance(node, dict) else enumerate(node)):
+            if isinstance(value, str):
+                node[key] = titles.get(value, value) if key in _TITLE_KEYS else replace(value)
+            elif isinstance(value, (dict, list)):
+                put(value)
+
+    find(result)
+    if titles:
+        # The same result can repeat a title, as the name of a frame. A short one, such as "kitty", is also a program.
+        repeated = sorted((t for t in titles if len(t) >= 8), key=len, reverse=True)
+        long = re.compile("|".join(map(re.escape, repeated))) if repeated else None
+        put(result)
+
+
+def hide_identity(engine: Engine, node) -> None:
+    """Claude Code adds the name of the computer's user in a field of its own. For many people that is their real name."""
+    for key, value in list(node.items() if isinstance(node, dict) else enumerate(node)):
+        if key == "user_identity" and isinstance(value, str) and value.strip() and not PLACEHOLDER.fullmatch(value):
+            with engine.lock:
+                node[key] = engine._tag("EMAIL" if "@" in value else "USERNAME", value)
+        elif isinstance(value, (dict, list)):
+            hide_identity(engine, value)
+
+
 def gmail_contacts(engine, prompts):
     if not engine.gmail_enabled:
         return
