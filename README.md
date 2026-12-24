@@ -84,7 +84,7 @@ zytto claude --zytto-scan=./contracts "Compare the contracts and list the deadli
 zytto claude --zytto-strict --zytto-preview "Summarize medical-report.pdf"
 ```
 
-**Gmail.** The AI searches and reads your mail, and sees placeholders for the people in it. You need to install [a local Gmail server](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#optional-integrations) yourself first, it is not included:
+**Gmail, for advanced users.** Claude's own Gmail connector is off with Zytto, because it reads your mail on Anthropic's servers, before anything is masked. With a connector that runs on your computer, the AI can still search and read your mail, masked like everything else. Zytto doesn't include one, [here is what it needs](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#optional-integrations):
 
 ```sh
 zytto claude --zytto-gmail "Find the last email from John Smith and write a reply"
@@ -156,7 +156,7 @@ They work with `zytto claude` and `zytto agy`, before or after the options of th
 | `--zytto-scan=FOLDER` | First checks the documents in a folder and lets you pick what to hide |
 | `--zytto-preview` | Shows each request in its final form and waits for your approval |
 | `--zytto-log` | Keeps a copy of what is sent, in plain text on your computer, for `zytto watch` |
-| `--zytto-gmail` | Lets the AI read Gmail through a local server that you installed |
+| `--zytto-gmail` | Lets the AI read Gmail through a [connector on your computer](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#optional-integrations), not included |
 | `--zytto-images` | Sends images and PDFs as they are, **unchecked**. Claude only |
 | `--zytto-type` | Lets computer use type real values that are not secrets. Hyprland on Linux only |
 

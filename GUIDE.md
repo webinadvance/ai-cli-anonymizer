@@ -165,7 +165,11 @@ Without `--print` it writes the results into the README, this guide and `bench/p
 ## Optional integrations
 
 - `--zytto-type` enables restoration of non-secret values for supported computer-use typing calls on Hyprland. A matching open window enables typing automatically without a separate confirmation.
-- `--zytto-gmail` requires a separately installed, authorized Gmail MCP server. This repository includes no account configuration or Gmail credentials. Claude expects `~/.local/bin/gmail-readonly-mcp`. Read tools are allowed, send and trash request approval, and marking as read is denied. Gmail receives real search terms and message IDs. Tool results pass through masking.
+- `--zytto-gmail` lets the AI use Gmail through a connector on your computer: a small program (an MCP server) that signs in to your Gmail with your permission. Zytto doesn't include one, and there is no ready-made package to install yet. A connector works with Claude if it
+  - starts as `~/.local/bin/gmail-readonly-mcp` (`gmail-readonly-mcp.exe` on Windows), without arguments, and speaks MCP over standard input and output
+  - names its tools `gmail_list_labels`, `gmail_search_messages`, `gmail_get_message` and `gmail_get_thread`. These run without asking. If it also has `gmail_send_message` and `gmail_trash_messages`, Claude asks you each time. `gmail_mark_read` is always refused
+
+  Other programs called `gmail-readonly-mcp` exist and may name their tools differently. What the connector returns is masked before the AI gets it. Gmail itself receives the real search terms and message IDs.
 - For agy, the optional adapter expects an installation at `~/.local/share/gmail-readonly-mcp` with its own Python environment and server.py exporting the four read tools listed in gmail_agy.py. Register it once. The server entry persists. It exposes no tools without the opt-in environment flag.
 
 ```sh
