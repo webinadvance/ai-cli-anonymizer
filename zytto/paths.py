@@ -14,7 +14,7 @@ _PATH = re.compile(
     r"""(?=\.[A-Za-z][\w]{0,15}(?![\w/\\-]|\.\w))|[^\s"'<>|\x00-\x1f]+)"""
 )
 # At most 40 folders: in a long list with \n between the names, every name would otherwise be tried up to the end of the list.
-_RELATIVE = re.compile(r"""(?<![\w./:@-])(?:[\w.-]+[/\\]){1,40}[\w.-]+(?=\.[a-zA-Z]\w{0,14}\b)""")
+_RELATIVE = re.compile(r"""(?:(?<![\w./:@\\-])|(?<=\\[nrt]))(?:[\w.-]+[/\\]){1,40}[\w.-]+(?=\.[a-zA-Z]\w{0,14}\b)""")
 
 
 def _one_path(text, m):

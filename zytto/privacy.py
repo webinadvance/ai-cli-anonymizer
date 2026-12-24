@@ -37,6 +37,33 @@ def surnames(text, spans):
     return {n for n in names if n.casefold() not in COMMON and n not in ("PERSON", "SECRET", "ADDRESS")}
 
 
+_FULL = re.compile(rf"{_WORD}(?:[ ]{_WORD}){{1,3}}")
+_LIST = re.compile(rf"{_WORD}(?:[ -]{_WORD}){{0,2}}(?:, {_WORD}(?:[ -]{_WORD}){{0,2}}){{1,4}},? (?:e|ed|&|and|und|et|y) {_WORD}")
+
+
+def also(text, spans):
+    """What belongs to a finding and stands beside it or later in the same text: "Gail" after "Gail Hughes", and all partners of
+    "Tosi, Lovato e Brenna" when a model saw one of them. Only in this text: Virginia is a state in the next one."""
+    named = sorted((s.start, s.end) for s in spans if s.label in ("PERSON", "ORG") and s.source != "doubt")
+    if not named:
+        return
+    firsts = {w for s in spans if s.label == "PERSON" and s.source != "doubt" and _FULL.fullmatch(full := text[s.start:s.end].strip())
+              for w in full.split() if w.lower() not in COMMON}
+    taken = iter(named)
+    reach = next(taken)
+    for m in _LIST.finditer(text):
+        while reach and reach[1] <= m.start():
+            reach = next(taken, None)
+        if not reach:
+            break
+        if reach[0] < m.end():
+            firsts_here = [w for w in re.finditer(_WORD, m[0]) if w[0].lower() not in COMMON]
+            yield from (Span(m.start() + w.start(), m.start() + w.end(), "PERSON", "column") for w in firsts_here)
+    if firsts:
+        for m in re.finditer(rf"(?<![\w@.-])(?:{'|'.join(map(re.escape, sorted(firsts, key=len, reverse=True)))})(?![\w@-]|\.\w)", text):
+            yield Span(m.start(), m.end(), "PERSON", "column")
+
+
 _LOOKALIKE = str.maketrans("oilsbzg|!", "011582611")
 
 

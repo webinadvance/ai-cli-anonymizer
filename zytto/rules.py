@@ -5,6 +5,7 @@ import ipaddress
 import re
 import unicodedata
 
+from . import fields
 from .spans import Span
 from .text import normal_view
 
@@ -64,7 +65,7 @@ def _public_ip(s: str) -> bool:
 
 
 _REFERENCE = re.compile(
-    r"\$\w+|\$\{\w+\}|\$\{\{.*\}\}|\$\(.*\)|<[\w .-]+>|\{\{.*\}\}|%\w+%|\[[\w .-]+\]|"
+    r"\$\w+|\$\{\w+\}|\$\{\{.*\}\}|\$\(.*\)|<[\w .|-]+>|\([A-Za-z_.]+|[A-Za-z_]\w*(?:\.\w+)+\[\w*\]|\{\{.*\}\}|%\w+%|\[[\w .-]+\]|"
     r"(?i:os\.|process\.|env[.\[(]|getenv|config[.\[(]|self\.|this\.).*|(?i:none|null|undefined|true|false)|"
     r"[A-Za-z_][\w.]*\(.*\)[;,)]*|(?:~|\.{1,2})?/[\w./@+-]*")
 
@@ -112,6 +113,10 @@ def _assigned_secret(m: re.Match) -> bool:
     return secret_value(value)
 
 
+def _assigned_secret_in_link(value: str) -> bool:
+    return bool(re.search(r"\d", value)) and secret_value(value)
+
+
 def _link_code(s: str) -> bool:
     """A code nobody can guess, not words joined by hyphens or a name such as AuthenticationController2024."""
     kinds = [c.isdigit() and "0" or c.isupper() and "A" or "a" for c in s]
@@ -119,6 +124,17 @@ def _link_code(s: str) -> bool:
             and sum(a != b for a, b in zip(kinds, kinds[1:])) >= len(s) / 8)
 
 
+def _typed_password(m: re.Match) -> bool:
+    """"the db password is A%kSw#uQ, put it in" and "user mills79 pass A%kSw#uQ". Not "pass user_id" or "the password is required!"."""
+    value = m[2].rstrip(".,;:!?)")
+    mixed = re.search(r"[a-z]", value) and re.search(r"[A-Z]", value)
+    odd = re.search(r"\w[#%^&*!$@~+=?]+\w", value)
+    if not secret_value(value) or _FILE.search(value) or re.search(r"://|^[-$<{(\[]|\w\(|[/\\]|@\w+\.\w|^\w+=", value):
+        return False
+    return bool(odd and (mixed or m[1]) or re.search(r"\d", value) and (m[1] and re.search(r"[A-Za-z]", value) or mixed and odd))
+
+
+_FILE = re.compile(r"(?i)\.(?:py|[jt]sx?|json|ya?ml|toml|md|txt|csv|sql|sh|html?|css|go|rs|java|cs|php|rb|log|xml|id|name|email)$")  # also user.name
 SHORT_CODE_KEY = re.compile(r"(?i)passw|pwd|(?:^|_)(?:pin|otp|cvv2?|cvc2?)(?:_?code)?$")
 # The one address that commit messages carry; anybody else there is a person.
 PUBLIC_EMAILS = {"noreply@anthropic.com"}
@@ -140,6 +156,9 @@ SECRET_KEY = re.compile(r"(?i)passw(or)?d|passwd|pwd|(^|[_-])pass$|secret|api[_-
 _TYPES = {"string", "number", "boolean", "object", "null", "none", "undefined", "true", "false", "any", "int", "str", "self", "this"}
 
 
+_FIRM = r"[A-ZÀ-Þ][\w'’.-]{1,30}(?:(?:,? (?:e|&|and|und|et|y|di|de|del|della))? [A-ZÀ-Þ][\w'’.-]{0,30}){0,4}"
+_FAMILY = r"(?:e [Ff]igli|et [Ff]ils|y [Aa]sociados|(?:&|and) Sons|(?:&|und) Söhne)(?!\w)"
+_LS = r"(?m)^[ \t]*(?:\d+[\t→])?[-dlbcps][rwxsStT-]{9}[.+@]?[ \t]+\d+[ \t]+"
 _CF_D = "[0-9LMNPQRSTUV]"  # digits, or the letters that replace them on duplicates
 # (label, regex, group holding the value, check)
 RULES = [
@@ -147,11 +166,13 @@ RULES = [
     ("SECRET", re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), 0, None),
     ("SECRET", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{15,}|hf_[A-Za-z0-9]{20,}|"
                           r"xox[abprs]-[\w-]{10,}|sk-[\w-]{16,}|[rsp]k_(?:live|test)_\w{10,}|AIza[\w-]{30,})"), 0, None),
+    # In a link the value ends where the link does: ?token=eb84…) in a mail.
+    ("SECRET", re.compile(r"(?i)[?&;](?:[\w-]{0,30}(?:token|secret|password|api_?key|signature|sig))=([\w%.~+/-]{8,})"), 1, _assigned_secret_in_link),
     ("SECRET", re.compile(r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+"), 0, None),
     ("SECRET", re.compile(r"(?i)\bbearer\s+(?=[\w.~+/-]*\d)([\w.~+/=-]{12,})"), 1, None),
     ("SECRET", re.compile(r"\b[a-z][a-z0-9+.-]{0,20}://[^\s:/@]{0,200}:([^\s@/]+)@"), 1, lambda s: s.lower() not in DUMMY and secret_value(s, 4)),
     ("SECRET", re.compile(r"(?i)(?:passw(?:or)?d|passwd|(?<![a-z])pass(?=[\"']?\s*[:=])|pwd|secret(?!ar)|token(?!i[sz])|api[_-]?key|access[_-]?key)[\w-]{0,40}"
-                          r"[\"']?\s*[:=]\s*(\"(?:\\.|[^\"\\\n])+\"|'(?:\\.|[^'\\\n])+'|[^\s\"',;&`]+)"), 1, _assigned_secret),
+                          r"[\"']?\s*[:=]\s*(\"(?:\\.|[^\"\\\n])+\"|'(?:\\.|[^'\\\n])+'|(?:(?!\\r\\n|\\n\\n)[^\s\"',;&`])+)"), 1, _assigned_secret),
     ("SECRET", re.compile(r"(?m)^" + _LINE + r"[A-Z0-9_]{0,60}(?:PASSW(?:OR)?D|PASS|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY)[A-Z0-9_]{0,40}="
                           r"([^\s\"'#][^\s\"']*)"), 1, _env_secret),
     # Whoever has such a link can use it: https://github.com/notifications/unsubscribe-auth/ADEC...
@@ -161,6 +182,7 @@ RULES = [
     ("SECRET", re.compile(r"(?i)\bcookie[\"']?\s*:[^\n]{0,500}?(?:sess\w{0,10}|sid|csrf\w{0,12}|token)=([\w%.-]{12,})"), 1, None),
     ("SECRET", re.compile(r"(?i)\b(?:session_?(?:id)?|sess|sid|csrf\w{0,12}|phpsessid|jsessionid|connect\.sid)=(?=[\w%.-]*\d)([\w%.-]{12,})"), 1, None),
     ("SECRET", re.compile(r"(?i)\b(?:password|parola d'ordine|passphrase|pin)\s+(?:è|e'|is)\s+[\"']?([^\n,;\"']{4,40}?)(?=[.,;\"']?(?:\s|$))(?<=\d)"), 1, None),
+    ("SECRET", re.compile(r"(?i:\b(?:password|passphrase|passwd|pwd|pass)\b((?:[ \t]+[^\W\d_]+){0,3}?[ \t]+(?:is|was|è|era|e'))?)[ \t]+[\"'`]?([^\s\"'`]{6,60})"), 2, _typed_password),
     ("SECRET", re.compile(r"(?i)\bpin\b\W{0,6}(\d{4,8})\b"), 1, None),
     ("SECRET", re.compile(r"(?i)\b(?:pin|puk)\b[^.\n\d]{0,60}?\b(?:is|are|was|be|as|è|sarà|era)\b\W{0,6}(\d{4,8})\b(?![.,]?\d)"), 1, None),
     ("SECRET", re.compile(r"(?:(?<![A-Za-z])(?i:pin)|(?<=[a-z])Pin)(?i:_?code)?\\?[\"']?\s*[:=]\s*\\?[\"']?(\d{4,8})\b"), 1, None),
@@ -191,6 +213,16 @@ RULES = [
     ("IP", re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\d)"), 0, _public_ip),
     ("PHONE", re.compile(r"(?<![\w+])(?:\+|00)\d{1,3}[ \u00a0\u202f.-]?\d{2,4}(?:[ \u00a0\u202f.-]?\d{2,4}){1,4}(?!\w)"), 0, None),
     ("PHONE", re.compile(r"(?<![\w.+-])3\d{2}[ \u00a0\u202f.-]?\d{3}[ \u00a0\u202f.-]?\d{3,4}(?!\w|[.-]\d)"), 0, None),
+    ("ORG", re.compile(rf"(?<![\w.]){_FIRM}(?: {_FAMILY}(?!,? (?:[sS]\.|S[AL]|[A-Z]\.|GmbH|Ltd|LLC))|(?: {_FAMILY})?,? (?:[sS]\.? ?[rR]\.? ?[lL]\.?(?:[sS]\b\.?)?|S\.? ?p\.? ?[aA]\.?|s\.? ?n\.? ?c\.|s\.? ?a\.? ?s\.|(?:GmbH|AG|SE)(?: & Co\.? ?(?:KGaA|KG|OHG))?|KGaA|OHG|e\. ?[GVK]\.|"
+                       r"S\. ?[AL]\.(?:U\.)?|S\.? ?C\.? ?P\.?|S\. ?Coop\.?|S\.A\.T\.|SARL|Ltd\.?|LLC|LLP)(?!\w))"), 0, lambda s: not re.match(r"(?i)(?:google|microsoft|amazon|apple|openai|anthropic|the|copyright)\b", s)),
+    # The owner of a file in ls -l, and the group if it has the same name.
+    ("USERNAME", re.compile(_LS + r"([A-Za-z_][\w.-]{2,31})(?= )"), 1, None),
+    ("USERNAME", re.compile(_LS + r"([A-Za-z_][\w.-]{2,31})[ \t]+(\1)(?= )"), 2, None),
+    # "l'utente gferri82 e la password", "with user g_ferri pass Tiger-22", login('gferri', 'Tiger2022')
+    ("USERNAME", re.compile(r"(?i)\b(?:l['’]utente|utente|username|user name)[ \t]+(?=[\w.-]*[\d._-]\w)([a-z][\w.-]{3,38}\w)(?![\w(\[/])"), 1, lambda s: not _FILE.search(s)),
+    ("USERNAME", re.compile(r"(?i)\b(?:user|utente|login)[ \t]+([a-z][\w.@-]{2,39})[ \t,]+(?:(?:and|e|with|con|la)[ \t]+){0,2}(?:pass|pwd|password)\b(?=\W{1,4}[^\s\d]*\d|\W{1,4}\w+[^\w\s]\w)"), 1, None),
+    ("USERNAME", re.compile(r"(?i)\b(?:log_?in|sign_?in|authenticate)\(\s*([\"'])([\w.@+-]{3,60})\1\s*,\s*[\"']"), 2, None),
+    ("SECRET", re.compile(r"(?i)\b(?:log_?in|sign_?in|authenticate)\(\s*([\"'])[^\"'\n]{1,60}\1\s*,\s*([\"'])(?=[^\"'\n]*\d)([^\"'\n]{5,60})\2"), 3, None),
     ("USERNAME", re.compile(r"(?i)\b(?:user(?:name)?|utente|login)(?:=|[\"']?: ?|\s+(?:è|e'?|is)\s+)[\"']?([\w.-]{3,40})(?![\w(\[])"), 1,
      lambda s: bool(re.search(r"[\d_.-]\w", s)) and not s.isdigit()),
     ("USERNAME", re.compile(r"(?i)\b(?:user(?:name)?|login)=([a-z]{6,40})(?![\w(\[.])"), 1, lambda s: s.lower() not in _TYPES),
@@ -228,6 +260,8 @@ _CUT_IBAN = re.compile(r"(?<![A-Za-z0-9])[I1l|!]T(?:\s{0,4}[0-9OoIlSBZ]){2}\s{0,
 
 def _card(value: str) -> str | None:
     """The pattern may swallow the next number, so shorten it until the check digit fits."""
+    if day := _DAY.search(value):  # the end of one log line and the date at the start of the next
+        value = value[:day.start()]
     for end in range(len(value), 12, -1):
         digits = re.sub(r"\D", "", value[:end])
         if value[end - 1].isdigit() and not value[end:end + 1].isdigit() and len(digits) >= 13 and luhn(digits):
@@ -235,6 +269,7 @@ def _card(value: str) -> str | None:
     return None
 
 
+_DAY = re.compile(r"(?<!\d)(?:19|20)\d\d-[01]\d-[0-3]\d")
 _ACCENT = re.compile("[\u0300-\u036f]")  # written as a character of its own, as on macOS and in PDFs
 
 
@@ -347,8 +382,12 @@ def _detect(text: str, structured_only: bool) -> list[Span]:
                 value = _card(value)
                 if value is None:
                     continue
-            elif check and not check(m if check in (_assigned_secret, _env_secret) else value):
+            elif check and not check(m if check in (_assigned_secret, _env_secret, _typed_password) else value):
                 continue
+            if check is _typed_password:
+                value = value.rstrip(".,;:!?)") if value[-1:] in ".,;:)" else value
+            if label == "SECRET" and value[-1:] == ")" and "(" not in value:  # (https://…?token=eb84…)
+                value = value.rstrip(")")
             if len(value) > 2 and value[0] in "\"'" and value[-1] == value[0]:
                 value, start = value[1:-1], start + 1
             out.append(Span(start, start + len(value), label, "rules"))
@@ -359,6 +398,7 @@ def _detect(text: str, structured_only: bool) -> list[Span]:
     else:
         out += [Span(a, b, "PASSPORT", "rules") for a, b in _mrz(text)]
         out += [Span(*m.span(1), "PASSPORT", "rules") for m in _DOCUMENT.finditer(text) if sum(c.isdigit() for c in m[1]) >= 5]
+        out += fields.detect(text)
         known = [s for s in out if s.label == "SECRET"]
         for m in _LABELLED.finditer(text):
             if _odd(m[1]) and not any(s.start < m.end(1) and m.start(1) < s.end for s in known):

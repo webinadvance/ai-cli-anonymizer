@@ -430,18 +430,19 @@ class Engine:
         # Interactive review asks for the same detections as the masking pass.
         if text in self._recent_models:
             return self._recent_models[text]
-        out = []
-        for at, part in chunks(spaced(as_read(text))):
-            if not any(c.isalnum() for c in part):
-                continue
-            found = self.cache.get(part) if self.cache else None
-            if found is None:
-                self.scanned_chars += len(part)
-                jobs = [self.pool.submit(d.detect, part) for d in self.detectors]
-                found = [s for job in jobs for s in job.result()]
+        parts = [(at, part) for at, part in chunks(spaced(as_read(text))) if any(c.isalnum() for c in part)]
+        found = {part: self.cache.get(part) if self.cache else None for _, part in parts}
+        # Each model goes through the new parts at its own pace. A few at a time, so that a session closed halfway keeps the rest.
+        new = [part for part, spans in found.items() if spans is None]
+        for i in range(0, len(new), 16):
+            some = new[i:i + 16]
+            self.scanned_chars += sum(map(len, some))
+            jobs = [self.pool.submit(lambda d: [d.detect(part) for part in some], d) for d in self.detectors]
+            for part, *spans in zip(some, *(job.result() for job in jobs)):
+                found[part] = [s for by_one in spans for s in by_one]
                 if self.cache:
-                    self.cache.put(part, found)
-            out += [Span(s.start + at, s.end + at, s.label, s.source, s.score) for s in found]
+                    self.cache.put(part, found[part])
+        out = [Span(s.start + at, s.end + at, s.label, s.source, s.score) for at, part in parts for s in found[part]]
         if len(text) <= 32768:
             if len(self._recent_models) >= 64:
                 self._recent_models.pop(next(iter(self._recent_models)))
@@ -465,6 +466,7 @@ class Engine:
                         known = set(self.by_tag)
                     by_rules = rules.detect(text)
                     spans = filter_spans(text, by_rules, found_by_models, known)
+                    spans += privacy.also(text, spans)
                     if self.strict and text in documents:
                         spans.extend(privacy.strict_spans(text, found_by_models))
                     # Noted before merging, where a wider finding could take over the label.

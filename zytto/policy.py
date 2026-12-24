@@ -200,7 +200,7 @@ def filter_spans(text: str, rule_spans: list[Span], model_spans: list[Span], kno
         start, end = grow_to_word(text, s.start, s.end)  # "gravity" would later grow to Antigravity
         if value.lower() in COMMON or text[start:end].lower() in COMMON or value.lower() in PUBLIC_EMAILS:
             return False
-        if s.source == "rules":
+        if s.source in ("rules", "column"):
             return True
         if s.source == "doubt":  # only the user can tell
             return False
@@ -210,6 +210,12 @@ def filter_spans(text: str, rule_spans: list[Span], model_spans: list[Span], kno
             return s.label == "BUILDINGNUM" and _near(s, streets)
         if "mcp__" in value:  # tool names
             return False
+        if s.score < .6 and value.isdigit() and re.search(r"https?://[^\s?]*[/#_-]$", text[max(0, s.start - 300):s.start]):
+            return False  # the number of a comment or a product in a link
+        if s.label in ("PIVA", "IBAN", "CARD", "CREDITCARDNUMBER") and sum(c.isdigit() for c in value) < 8:
+            return False
+        if text[start - 1:start] == "#" and re.fullmatch(r"[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", text[start:end]) and (not value.isdigit() or text[start - 2:start - 1] in ("'", '"')):
+            return False  # a color
         if s.label == "IP" and not _public_ip(value):
             return False
         if s.label == "SECRET" and value.isalpha() and len(value) >= 5 and s.score >= .95 and value.lower() not in _TYPES | DUMMY:

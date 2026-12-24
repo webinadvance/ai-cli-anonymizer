@@ -70,6 +70,7 @@ class Rizzo:
         self.prefix, self.suffix = probe.ids[:real[0]], probe.ids[real[-1] + 1:]
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = threads
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")  # waiting threads would take the processor from GLiNER
         self.session = ort.InferenceSession(str(path / "model.onnx"), opts, providers=["CPUExecutionProvider"])
         self.output = self.session.get_outputs()[0].name
 
