@@ -47,7 +47,7 @@ def restore_input(engine: Engine, tool: str, original, declared: str | None = No
             if (number := _window_number(engine, tool, key, value)) is not None:
                 return number
             whole = (declared or tool, path) in engine.int_args and PLACEHOLDER.fullmatch(value)
-            quote = (powershell_quote if tool == "PowerShell" else _in_shell) if tool in SHELL_TOOLS and key in ("command", "CommandLine") else _in_regex if tool == "Grep" and (key == "pattern" or key == "Query" and original.get("IsRegex")) else None
+            quote = (powershell_quote if tool == "PowerShell" else _in_shell) if tool in SHELL_TOOLS and key in ("command", "CommandLine", "cmd") else _in_regex if tool == "Grep" and (key == "pattern" or key == "Query" and original.get("IsRegex")) else None
             handle = isinstance(key, str) and bool(re.search(r"(?i)(id|ids|token|cursor)$", key))  # nextPageToken and the like
             allowed = own
             if tool == gmail.SEARCH and path == ("query",):

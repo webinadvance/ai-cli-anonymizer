@@ -2,6 +2,7 @@
 import json
 import re
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from bench.through import agy_request, anonymize_request, codex_request
@@ -148,6 +149,21 @@ class ConnectorTests(unittest.TestCase):
             else:
                 with self.assertRaises(ResidualData):
                     agy_request(body, engine)
+
+    def test_the_same_number_in_a_call_without_a_conversation(self):
+        session = "3f2b8c1e-5d47-4a6b-9c0d-7e1f2a3b4c5d"
+        route = agy.ADAPTER.route("POST", "/v1internal:writeTrajectoryAcls")
+        for known, value, goes in ((session, session, True), (session[:13], session, True), (session, f"agent/{session}/1", True), ("3475550182", f"agent/{session}/3475550182/1", False),
+                                   (session, f"see {session}", False), (session, f"{session}.txt", False), ("Elena Bertolazzi", "Elena Bertolazzi", False)):
+            engine = Engine([], b"k" * 32)
+            engine.secrets.add(known)
+            body = {"trajectoryId": value}
+            with self.subTest(known=known, value=value):
+                if goes:
+                    agy.ADAPTER.harmless(replace(route, check=lambda _: None), body, engine)
+                else:
+                    with self.assertRaises(ResidualData):
+                        agy.ADAPTER.harmless(replace(route, check=lambda _: None), body, engine)
 
     def test_every_client_is_tested_here(self):
         self.assertEqual(set(THROUGH), set(adapters.names()), "a new adapter needs a function here that sends a text through it")

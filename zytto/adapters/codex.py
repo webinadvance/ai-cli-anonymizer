@@ -13,7 +13,6 @@ from urllib.parse import urlsplit
 
 from . import Adapter, Route
 from .. import MACOS, WINDOWS
-from ..collect import canon
 from ..formats import SHELL_NOTE, Notes, Tools
 from ..formats.responses import Responses
 from ..restore import restore_input, server_of
@@ -35,9 +34,9 @@ OFF = ("apps", "plugins", "remote_plugin", "statsig_gates", "image_generation", 
        "standalone_web_search", "code_mode", "code_mode_only", "in_app_browser", "browser_use", "remote_control")
 # Settings that decide where data goes. Nobody may change them for a masked session.
 FIXED = {"model_provider", "model_providers", "openai_base_url", "chatgpt_base_url", "model_catalog_json", "features", "otel", "analytics", "web_search", "notify",
-         "experimental_thread_store", "experimental_realtime_ws_base_url", "oss_provider", "profile", "profiles"}
+         "experimental_thread_store", "experimental_realtime_ws_base_url", "oss_provider", "profile", "profiles", "shell_environment_policy"}
 FORBIDDEN = {"--cloud", "--env", "--remote", "--remote-auth-token-env", "--oss", "--local-provider", "--search", "--web-search", "--profile", "-p", "--enable", "--disable"}
-OUTSIDE = {"cloud", "cloud-tasks", "remote-control", "app-server", "exec-server", "mcp-server", "app", "agents", "queue"}  # they go around the proxy or outlive it
+OUTSIDE = {"cloud", "cloud-tasks", "remote-control", "app-server", "exec-server", "mcp-server", "app", "agents", "queue", "tcp-tunnel", "debug app-server"}  # they go around the proxy or outlive it
 ALONE = {"login", "logout", "update", "doctor", "plugin", "mcp", "features", "completion"}
 WITH_VALUE = {"-c", "--config", "-m", "--model", "-C", "--cd", "-i", "--image", "-s", "--sandbox", "-a", "--ask-for-approval", "--add-dir", "--color", "-o",
               "--output-last-message", "--output-schema", "--service-tier", "--approvals-reviewer"}
@@ -54,18 +53,11 @@ class CodexTools(Tools):
     def restore(self, engine, name, args):
         if server_of(name):
             return restore_input(engine, name, args, name)
-        if name != "exec_command" or not isinstance(args, dict) or "cmd" not in args or "command" in args:
+        if name != "exec_command" or not isinstance(args, dict):
             return super().restore(engine, name, args)
-        # It calls the command "cmd". policy.py and restore.py know it as "command".
-        rename = lambda box, old, new: {new if k == old else k: v for k, v in box.items()}
         shell = str(args.get("shell") or "").lower()
         tool = "PowerShell" if "powershell" in shell or "pwsh" in shell else "Bash" if shell.endswith(("sh", "sh.exe")) else SHELL
-        shown = restore_input(engine, tool, rename(args, "cmd", "command"), name)
-        full = rename(shown, "command", "cmd")
-        with engine.lock:
-            if (sent := engine.tool_inputs.pop(canon(shown), None)) is not None:
-                engine.tool_inputs[canon(full)] = rename(sent, "command", "cmd")
-        return full
+        return restore_input(engine, tool, args, name)
 
 
 def _toml(value) -> str:
@@ -136,15 +128,16 @@ class Codex(Adapter):
                 break
             if before in ("-c", "--config") or arg.startswith(("-c", "--config=")) and arg != "-c":
                 setting = arg if before in ("-c", "--config") else arg.removeprefix("--config=").removeprefix("-c").removeprefix("=")
-                key = re.split(r"[.=]", setting.strip())[0].strip(" \"'")
-                if key in FIXED:
-                    raise SystemExit(f"[zytto] {key} cannot be changed in an anonymized session")
+                key = setting.partition("=")[0].strip().partition(".")[0]
+                # Codex trims what stands around a name, so only a name without anything around it can be compared.
+                if key in FIXED or not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+                    raise SystemExit(f"[zytto] {key.strip() or 'an empty setting'} cannot be changed in an anonymized session")
             elif before not in WITH_VALUE:
                 if arg.startswith("-"):
                     if arg.partition("=")[0] in FORBIDDEN or re.match(r"-p[^-]", arg):
                         raise SystemExit(f"[zytto] {arg.partition('=')[0]} cannot be used in an anonymized session")
-                elif command is None:
-                    command = arg
+                elif command in (None, "debug"):
+                    command = f"{command} {arg}" if command else arg
             before = "" if before in WITH_VALUE else arg
         if command in OUTSIDE:
             raise SystemExit(f"[zytto] codex {command} does not stay in this session, so it cannot be anonymized")

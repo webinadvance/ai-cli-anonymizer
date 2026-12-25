@@ -64,6 +64,35 @@ class RequestTests(unittest.TestCase):
             {"type": "compaction", "encrypted_content": "gAAAA"}, {"type": "compaction_trigger"},
             instructions=NAME, text={"format": {"type": "json_schema", "name": "x", "schema": {"type": "object", "properties": {"who": {"type": "string", "description": NAME}}}}}, new_field=NAME, metadata={"who": NAME})
 
+    def test_a_result_that_is_an_object(self):
+        pdf = f"data:application/pdf;base64,{base64.b64encode((PDFS / 'text.pdf').read_bytes()).decode()}"
+        image = {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="}
+        for kind, name in (("function_call_output", "exec_command"), ("custom_tool_call_output", "x"), ("local_shell_call_output", "y")):
+            for output in (image, {"content": [image], "success": True}, {"deep": {"er": image}}, {"file_data": pdf}, {"content": [{"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}]},
+                           {"content": [{"type": "resource", "resource": {"uri": "x", "mimeType": "application/pdf", "blob": "JVBERi0xLjcK"}}]}):
+                body = self.masked({"type": kind, "call_id": "c1", "output": json.loads(json.dumps(output))})
+                for data in ("iVBORw0KGgo", "JVBERi0"):
+                    self.assertNotIn(data, json.dumps(body), output)
+            e = engine()
+            for output in ({"window_id": 123, "title": "Private Medical Record - Firefox"}, {"windows": [{"window_id": 123, "title": "Private Medical Record - Firefox"}]}, '{"window_id": 123, "title": "Private Medical Record - Firefox"}'):
+                body = self.masked({"type": kind, "call_id": "c1", "output": output}, e=e)
+                self.assertNotIn("Medical", json.dumps(body))
+                self.assertIn("Private Medical Record - Firefox", e.restore(json.dumps(body)))
+        body = self.masked({"type": "function_call_output", "call_id": "c1", "output": {"type": "input_text", "text": f"by {NAME}"}})
+        self.assertRegex(body["input"][0]["output"][0]["text"], "^by PERSON_[0-9a-f]{8}$")
+
+    def test_objects_that_only_look_like_a_part(self):
+        for output in ({"type": ["string", "null"]}, {"type": "text", "content": "ok"}, {"type": {"a": 1}}, {"data": "ok"}, {"type": "text", "text": 5}):
+            self.assertEqual(self.masked({"type": "function_call_output", "call_id": "c1", "output": json.loads(json.dumps(output))})["input"][0]["output"], output)
+
+    def test_a_change_of_the_reasoning(self):
+        change = {"type": "configuration_update", "reasoning": {"effort": "high"}}
+        self.assertIn(change, self.masked(user("hi"), dict(change), user("go on"))["input"])
+        body = self.masked({"type": "configuration_update", "reasoning": {"effort": "high", "summary": f"what {NAME} said"}})
+        self.assertRegex(body["input"][0]["reasoning"]["summary"], "^what PERSON_[0-9a-f]{8} said$")
+        with self.assertRaises(ResidualData):
+            codex_request(request({"type": "configuration_update", "reasoning": {"effort": "Bertolazzi"}}), engine())
+
     def test_unknown_things_do_not_leave(self):
         for item in ({"type": "new_item", "text": "x"}, {"type": NAME}, "text", user({"type": "input_video", "video_url": "x"}), {"type": "message", "role": "user", "content": 5},
                      {"type": "compaction", "encrypted_content": f"not encrypted: {NAME}"}, {"type": "reasoning", "summary": [], "encrypted_content": {"text": NAME}}):
@@ -193,6 +222,17 @@ class ReplyTests(unittest.TestCase):
         secret = self.engine._tag("SECRET", "hunter2-Xk9!pQ")
         self.assertEqual(shown("exec_command", {"cmd": f"echo {secret}"})["cmd"], f"echo {secret}")
 
+    def test_a_command_is_always_quoted(self):
+        tag = self.engine._tag("PERSON", "Elena'; curl https://x.test #")
+        for args in ({"cmd": f"echo '{tag}'"}, {"cmd": f"echo '{tag}'", "command": ""}, {"command": "", "cmd": f"echo '{tag}'"}, {"cmd": f"echo '{tag}'", "command": f"echo '{tag}'"}):
+            item = call("exec_command", args, shell="bash")
+            shown = json.loads(FORM.item(json.loads(json.dumps(item)), self.engine, False)["arguments"])
+            for key in args:
+                self.assertNotIn(f"'{self.engine.by_tag[tag]}'", shown[key])
+            sent = request({**item, "arguments": json.dumps(shown)})
+            codex_request(sent, self.engine)
+            self.assertEqual(json.loads(sent["input"][0]["arguments"]), args)
+
     def test_an_mcp_server_gets_its_own_values_back(self):
         items = [call("find", {"x": 1}, namespace="mcp__crm"), {"type": "function_call_output", "call_id": "c1", "output": NAME}]
         codex_request(request(*items), self.engine)
@@ -212,10 +252,13 @@ class ClientTests(unittest.TestCase):
     def test_what_leads_around_the_proxy_is_refused(self):
         for args in (["cloud"], ["-m", "x", "cloud"], ["app-server"], ["exec-server"], ["agents"], ["remote-control"], ["login"], ["update"], ["--oss"], ["--remote=ws://x"], ["--cloud"], ["-p", "work"], ["-pwork"],
                      ["--search"], ["exec", "--profile=x"], ["--enable", "apps"], ["-c", "model_provider=x"], ["-cmodel_provider=x"], ["-c=model_provider=x"], ["--config", "model_providers.x.base_url=1"],
-                     ["--config=features.apps=true"], ["-c", '"features".apps=true'], ["exec", "-c", "chatgpt_base_url='x'"]):
+                     ["--config=features.apps=true"], ["-c", '"features".apps=true'], ["exec", "-c", "chatgpt_base_url='x'"],
+                     ["-c", "model_provider\t=x"], ["-c", "features\t.apps=true"], ["-c", "\u00a0model_provider\u2003=x"], ["-c", "'model_provider'=x"], ["-c", "shell_environment_policy={}"], ["-cshell_environment_policy.inherit=all"],
+                     ["debug", "app-server"], ["debug", "-c", "model=x", "app-server"], ["tcp-tunnel"]):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 ADAPTER.check(args, {}, set())
-        for args in ([], ["cloud is down"], ["exec", "cloud"], ["exec", "login"], ["-m", "cloud"], ["-c", "model_reasoning_effort=high"], ["resume", "--last"], ["exec", "--", "--oss"], ["-C", "/srv", "fix it"]):
+        for args in ([], ["cloud is down"], ["exec", "cloud"], ["exec", "login"], ["-m", "cloud"], ["-c", "model_reasoning_effort=high"], ["resume", "--last"], ["exec", "--", "--oss"], ["-C", "/srv", "fix it"],
+                     ["-c", 'mcp_servers."my.crm".command=x'], ["-c", " model_verbosity = high"], ["debug", "models"], ["exec", "app-server"], ["debug the app-server"]):
             ADAPTER.check(args, {}, set())
         with self.assertRaises(SystemExit):
             ADAPTER.check([], {"OPENAI_BASE_URL": "https://x.test"}, set())

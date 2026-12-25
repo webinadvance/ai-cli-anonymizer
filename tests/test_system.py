@@ -247,10 +247,16 @@ class SystemTests(unittest.TestCase):
             script = restore_input(engine, "Workflow", {"script": f"agent('x', {{{option}, model: 'haiku'}})"})["script"]
             self.assertNotIn("remote", script)
             self.assertIn("model: 'haiku'", script)
-        for args in (["--bg", "x"], ["-p", "x", "--background"], ["agents"], ["ultrareview"], ["remote-control"], ["--cloud", "x"]):
+        for args in (["--bg", "x"], ["-p", "x", "--background"], ["agents"], ["ultrareview"], ["remote-control"], ["--cloud", "x"], ["--model", "opus", "remote-control"], ["--model=opus", "ultrareview"],
+                     ["-v", "agents"], ["--add-dir", "a", "b", "--verbose", "attach", "x"], ["--", "respawn"], ["--unheard-of", "agents"], ["-c", "rc"], ["remote"], ["sync"], ["bridge"], ["daemon", "run"], ["self-hosted-runner"], ["--allowedTools=Read", "agents"]):
             with self.subTest(args), patch.object(sys, "argv", ["zytto", "claude", "--no-review", *args]), patch.object(cli, "load_engine", side_effect=AssertionError), \
                     self.assertRaisesRegex(SystemExit, "cannot be anonymized|after the anonymizer has ended"):
                 cli.main()
+
+    def test_a_prompt_may_name_a_command(self):
+        from zytto.adapters.claude import ADAPTER
+        for args in (["agents are great"], ["-p", "agents"], ["--print", "--model", "opus", "attach"], ["--model", "agents", "hi"], ["-n", "agents"], ["--add-dir", "a", "agents"], ["fix it", "agents"], ["--resume", "agents"], ["mcp", "attach"], []):
+            ADAPTER.check(args, {}, set())
 
     def test_emails_in_links_and_pages(self):
         for text in ("?to=elena.bz%40postaprova.test&x=1", "elena.bz&#64;postaprova.test", "elena.bz&#x40;postaprova.test", "elena.bz [at] postaprova.test", "elena.bz(at)postaprova.test"):

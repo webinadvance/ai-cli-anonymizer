@@ -39,8 +39,29 @@ GMAIL_READ = [f"mcp__{SERVER}__{x}" for x in READ]
 GMAIL_ASK = [f"mcp__{SERVER}__gmail_{x}" for x in ("send_message", "trash_messages")]  # asks every time
 GMAIL_DENY = [f"mcp__{SERVER}__gmail_mark_read"]
 
-REMOTE_COMMANDS = {"remote-control", "ultrareview"}
-BACKGROUND = {"--bg", "--background", "agents", "attach", "respawn"}  # they outlive the proxy
+REMOTE_COMMANDS = {"remote-control", "rc", "remote", "sync", "bridge", "ultrareview", "self-hosted-runner"}
+BACKGROUND_COMMANDS = {"agents", "attach", "respawn", "daemon"}  # they outlive the proxy
+BACKGROUND = {"--bg", "--background"}
+# Options whose value is not the command: one word, or all words up to the next option.
+WITH_VALUE = {"--agent", "--agents", "--append-system-prompt", "--append-system-prompt-file", "--autocompact", "--debug-file", "--effort", "--fallback-model", "--from-pr", "--input-format",
+              "--json-schema", "--max-budget-usd", "--max-turns", "--model", "--name", "-n", "--output-format", "--permission-mode", "--permission-prompt-tool", "--permission-prompts",
+              "--plugin-dir", "--plugin-url", "--resume", "-r", "--session-id", "--setting-sources", "--system-prompt", "--system-prompt-file", "--system-prompt-snapshot", "--worktree", "-w"}
+WITH_VALUES = {"--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools", "--disallowed-tools", "--file", "--mcp-config", "--tools"}
+
+
+def _command(args: list[str]) -> str | None:
+    """The first word that is no option and no value of one: the command, or the prompt. Behind an option that is not known here it counts too."""
+    before = ""
+    for arg in args:
+        if arg in ("-p", "--print"):  # then Claude takes any word for the prompt
+            return None
+        if arg.startswith("-"):
+            before = arg
+        elif before in WITH_VALUE:
+            before = ""
+        elif before not in WITH_VALUES:
+            return arg
+    return None
 
 
 class Claude(Adapter):
@@ -55,9 +76,10 @@ class Claude(Adapter):
     waiting = {"API_TIMEOUT_MS": "3600000"}
 
     def check(self, args, env, options):
-        if args and args[0] in REMOTE_COMMANDS:
-            raise SystemExit(f"[zytto] {args[0]} runs outside this computer, so it cannot be anonymized")
-        if background := [a for i, a in enumerate(args) if a in BACKGROUND and (a.startswith("--") or i == 0)]:
+        command = _command(args)
+        if command in REMOTE_COMMANDS:
+            raise SystemExit(f"[zytto] {command} runs outside this computer, so it cannot be anonymized")
+        if background := [a for a in args if a in BACKGROUND] or [command] * (command in BACKGROUND_COMMANDS):
             raise SystemExit(f"[zytto] {background[0]} would go on after the anonymizer has ended. Start a normal session")
         if any(a.split("=")[0] == "--settings" for a in args):
             raise SystemExit("[zytto] --settings cannot be used in an anonymized session")

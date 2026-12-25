@@ -22,7 +22,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import final
 
-from ..check import RANDOM, Blocked, refuse_private
+from ..check import RANDOM, UUID, Blocked, refuse_private
 from ..engine import Engine
 from ..formats import Format
 
@@ -88,7 +88,8 @@ class Adapter(ABC):
             elif isinstance(item, list):
                 todo += item
             elif isinstance(item, str):
-                refuse_private(item, engine, numbers=not (RANDOM.fullmatch(item) or self.public and self.public.fullmatch(item)))
+                random = RANDOM.fullmatch(item)  # without its UUIDs, which a model may have taken for a secret elsewhere
+                refuse_private(UUID.sub("", item) if random else item, engine, numbers=not (random or self.public and self.public.fullmatch(item)))
             elif type(item) is int:
                 refuse_private(str(item), engine, numbers=False)
 

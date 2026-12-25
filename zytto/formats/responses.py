@@ -16,11 +16,12 @@ from ..restore import in_json, split_safe
 from ..windows import hide_windows
 
 CALLS = {"function_call", "custom_tool_call"}
-RESULTS = {"function_call_output", "custom_tool_call_output"}
+RESULTS = {"function_call_output", "custom_tool_call_output", "local_shell_call_output"}
+FILES = {"input_image", "input_file", "input_audio"}
 # Made by the provider, encrypted. What stands beside it in plain text is still masked.
 _SEALED = {"reasoning", "compaction", "context_compaction", "agent_message"}
-_ITEMS = CALLS | RESULTS | _SEALED | {"message", "local_shell_call", "local_shell_call_output", "web_search_call", "tool_search_call", "tool_search_output",
-                                      "additional_tools", "compaction_trigger", "item_reference"}
+_ITEMS = CALLS | RESULTS | _SEALED | {"message", "local_shell_call", "web_search_call", "tool_search_call", "tool_search_output",
+                                      "additional_tools", "compaction_trigger", "configuration_update", "item_reference"}
 _TEXT = {"input_text", "output_text", "text", "summary_text", "reasoning_text"}
 # Any other kind of tool runs at the provider and could read there what was never masked, such as a connector.
 _TOOLS = {"function", "custom", "namespace", "tool_search", "web_search", "local_shell"}
@@ -90,7 +91,7 @@ class _Collector(Collector):
             part.pop("logprobs", None)
         elif kind == "refusal":
             self.text(part, "refusal")
-        elif kind in ("input_image", "input_file", "input_audio"):
+        elif kind in FILES:
             first = len(self.slots)
             parts[i] = {"type": "input_text", "text": _file(part)}
             self.text(parts[i], "text")
@@ -115,7 +116,7 @@ class _Collector(Collector):
         _sealed(item)
         if kind in CALLS:
             self.call(item)
-        elif kind in RESULTS | {"local_shell_call_output"}:
+        elif kind in RESULTS:
             first = len(self.slots)
             if isinstance(item.get("output"), dict):
                 self.strings(item["output"], True)
@@ -133,6 +134,9 @@ class _Collector(Collector):
                 self.text(item, "arguments")
         elif kind in ("additional_tools", "tool_search_output"):
             item["tools"] = self.tools(item.get("tools"))
+        elif kind == "configuration_update":  # settings for the rest of the conversation
+            for key in item.keys() - {"type", "id"}:
+                self.setting(item, key)
         else:
             for key in ("content", "summary"):
                 if item.get(key):
@@ -192,6 +196,23 @@ def _file(part: dict) -> str:
     return "[file withheld by the local anonymizer: only PDFs and images sent with the request can be read]"
 
 
+def _readable(node):
+    """A result that is an object, with the text of every file in it instead of the file. MCP servers have a form of their own for files."""
+    if isinstance(node, list):
+        return [_readable(x) for x in node]
+    if isinstance(node, str):
+        return _file({"file_data": node}) if _DATA.fullmatch(node) else node
+    if not isinstance(node, dict):
+        return node
+    kind = str(node.get("type"))
+    if kind in FILES:
+        return {"type": "input_text", "text": _file(node)}
+    data = node.get("data") or node.get("blob")
+    if isinstance(data, str) and ("mimeType" in node or kind in ("image", "audio")):
+        return {"type": "text", "text": _file({"file_data": f"data:{node.get('mimeType')};base64,{data}"})}
+    return {k: _readable(v) for k, v in node.items()}
+
+
 def _prompts(items: list) -> set[str]:
     contents = [i.get("content") for i in items if isinstance(i, dict) and i.get("type", "message") == "message" and i.get("role") == "user"]
     return {t for c in contents for t in ([c] if isinstance(c, str) else [p.get("text") for p in (c if isinstance(c, list) else []) if isinstance(p, dict) and p.get("type") == "input_text"])
@@ -206,7 +227,7 @@ def _results(items: list, tools) -> list[tuple[str | None, dict]]:
 
 
 def _hide_windows(engine, item: dict, server: str | None) -> None:
-    if isinstance(item["output"], str):
+    if isinstance(item["output"], (str, dict)):
         shown = [item["output"]]
         hide_windows(engine, shown, server)
         item["output"] = shown[0]
@@ -301,7 +322,11 @@ class Responses(Format):
             raise Blocked("not a Responses request")
         c = _Collector(engine, False, self.protocol)
 
-        # First what a detector could miss: titles of windows.
+        # First what a detector could miss: files in other places than usual, titles of windows.
+        for item in items:
+            if isinstance(item, dict) and item.get("type") in RESULTS and isinstance(item.get("output"), dict):
+                output = _readable(item["output"])
+                item["output"] = [output] if str(output.get("type")) in _TEXT and isinstance(output.get("text"), str) else output
         results = _results(items, self.tools)
         received = Received(engine, results)
         for server, item in results:
