@@ -264,15 +264,19 @@ class ClientTests(unittest.TestCase):
     def test_the_server_of_the_account(self):
         check, model = ADAPTER.route("GET", "/backend-api/wham/accounts/check"), ADAPTER.route("POST", "/v1/responses")
         entry = lambda name, server, region="NO_CONSTRAINT": {"id": name, "workspace_backend_origin": server, "account_routing_override": region}
-        answer = {"account_ordering": ["free"], "accounts": [entry("free", "NO_CONSTRAINT"), entry("bound", "https://eu.chatgpt.com", "us"), entry("odd", "http://elsewhere.test"), {"id": "none"}]}
+        answer = {"account_ordering": ["free"], "accounts": [entry("free", "NO_CONSTRAINT"), entry("bound", "https://eu.chatgpt.com", "us"), entry("odd", "http://elsewhere.test"), entry("other", "https://elsewhere.test"),
+                                                              entry("fake", "https://notchatgpt.com"), entry("slash", "https://eu.chatgpt.com/"), {"id": "none"}]}
         adapter = codex.Codex()
         shown = json.loads(adapter.answered(check, json.dumps(answer).encode()))
         # Codex stops if the first is left as it is: it would take the http address of the proxy.
-        self.assertEqual([a.get("workspace_backend_origin") for a in shown["accounts"]], ["https://chatgpt.com", "https://eu.chatgpt.com", "http://elsewhere.test", None])
-        for account, url, region in (("free", "https://chatgpt.com", None), ("bound", "https://eu.chatgpt.com", "us"), ("odd", "https://chatgpt.com", None), ("new", "https://chatgpt.com", None)):
+        self.assertEqual([a.get("workspace_backend_origin") for a in shown["accounts"]], ["https://chatgpt.com", "https://eu.chatgpt.com", "http://elsewhere.test", "https://elsewhere.test", "https://notchatgpt.com", "https://eu.chatgpt.com/", None])
+        usage = ADAPTER.route("GET", "/backend-api/wham/usage")
+        for account, url, region in (("free", "https://chatgpt.com", None), ("bound", "https://eu.chatgpt.com", "us"), ("odd", "https://chatgpt.com", None), ("other", "https://chatgpt.com", None),
+                                     ("fake", "https://chatgpt.com", None), ("slash", "https://eu.chatgpt.com", None), ("new", "https://chatgpt.com", None)):
             headers = {"ChatGPT-Account-ID": account}
             self.assertEqual(adapter.address(model, headers), f"{url}/backend-api/codex/responses", account)
             self.assertEqual(headers.get(codex.REGION), region)
+            self.assertEqual(adapter.address(usage, headers), f"{url}/backend-api/wham/usage")
             self.assertEqual(adapter.address(check, {"ChatGPT-Account-ID": account}), check.url)
         for raw in (b"", b"[]", b"no", b'{"accounts": 1}', b'{"accounts": [1]}'):
             self.assertEqual(adapter.answered(check, raw), raw)

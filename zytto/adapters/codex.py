@@ -46,6 +46,7 @@ DEAD = "http://127.0.0.1:1"
 CHECK = "/backend-api/wham/accounts/check"
 ACCOUNT = {CHECK, "/backend-api/wham/usage"}  # Codex does not start without the first. The second is what /status shows
 ANY = "NO_CONSTRAINT"  # the account may use the common server
+SERVER = re.compile(r"https://(?:[a-z0-9-]+\.)*(?:chatgpt|openai)\.com/?")  # the login goes there, so nowhere else
 REGION = "x-openai-account-routing-override"
 
 
@@ -188,7 +189,7 @@ class Codex(Adapter):
 
     def address(self, route, headers):
         account = next((v for k, v in headers.items() if k.lower() == "chatgpt-account-id"), None)
-        if account is None or not route.format:
+        if account is None or route.url.endswith(CHECK):
             return route.url
         # Codex does this itself only for the provider called OpenAI, not for the one of this session.
         server, region = self.places.get(account, (ANY, ANY))
@@ -208,8 +209,8 @@ class Codex(Adapter):
                 server, region = entry.get("workspace_backend_origin"), entry.get("account_routing_override")
                 if server == ANY:
                     entry["workspace_backend_origin"] = "https://chatgpt.com"
-                if isinstance(server, str) and isinstance(region, str) and (server == ANY or re.fullmatch(r"https://[A-Za-z0-9.-]+(?::\d+)?", server)) and re.fullmatch(r"\w+", region):
-                    self.places[entry["id"]] = server, region
+                if isinstance(server, str) and isinstance(region, str) and (server == ANY or SERVER.fullmatch(server)) and re.fullmatch(r"\w+", region):
+                    self.places[entry["id"]] = server.rstrip("/"), region
         except (ValueError, KeyError, TypeError, AttributeError):
             return raw  # Codex says what is wrong with it
         return json.dumps(answer).encode()

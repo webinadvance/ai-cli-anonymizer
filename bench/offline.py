@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -198,6 +199,7 @@ def on_screen(command, folder, env, seconds=300):
         import winpty
         process = winpty.PtyProcess.spawn(command, cwd=str(folder), env=env, dimensions=(50, 160))
         read, write, stop = lambda: process.read(65536), process.write, lambda: process.terminate(force=True)
+        close = lambda: None
     else:
         import fcntl
         import pty
@@ -208,7 +210,8 @@ def on_screen(command, folder, env, seconds=300):
         process = subprocess.Popen(command, cwd=folder, env=env, stdin=side, stdout=side, stderr=side, start_new_session=True,
                                    preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(side)
-        read, write, stop = lambda: os.read(main, 65536).decode("utf-8", "replace"), lambda text: os.write(main, text.encode()), process.kill
+        read, write, stop = lambda: os.read(main, 65536).decode("utf-8", "replace"), lambda text: os.write(main, text.encode()), lambda: os.killpg(process.pid, signal.SIGKILL)
+        close = lambda: (process.wait(10), os.close(main))
 
     def listen():
         try:
@@ -227,14 +230,16 @@ def on_screen(command, folder, env, seconds=300):
     while time.monotonic() < end and not over.wait(1):
         if re.search(r"Shells: [\w ]+\.", plain()):
             for _ in range(6):  # Ctrl-C until it is closed
-                over.wait(2)
+                if over.wait(2):
+                    break
                 try:
                     write("\x03")
-                except (OSError, EOFError):
+                except Exception:  # it closed in the meantime, and winpty has an error of its own for that
                     break
             break
     if not over.wait(5):
         stop()
+    close()
     return plain()
 
 
