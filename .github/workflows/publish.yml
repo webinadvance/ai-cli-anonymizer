@@ -1,4 +1,4 @@
-# A new version on PyPI and a GitHub release. The Tests workflow starts it after every push to main that passes.
+# A new version on PyPI and a GitHub release. The Tests workflow starts it after every push to main that passes on Linux.
 # PyPI trusts this file by its name, so there is no token. The number comes from .github/next_version.py.
 name: Publish
 on:
