@@ -111,6 +111,21 @@ class TypedTests(unittest.TestCase):
             for server, value in (("crm", OTHER), ("mail", tag)):
                 self.assertEqual(call(client, e, server, {"name": tag}), {"name": value}, (client, server))
 
+    def test_the_direct_names_of_agy(self):
+        """A tool marked as eager is called mcp_server_tool there, not through call_mcp_tool."""
+        tools = AGY.format.tools
+        with patch.object(tools, "servers", ("mail", "my-crm", "mail_x")):
+            for name, server in (("mcp_mail_search_threads", "mail"), ("mcp_my-crm_find", "my-crm"), ("mcp_my_crm_find", "my-crm"), ("mcp_mail_x_find", None), ("mcp_other_find", None), ("mcp_mail_", None), ("read_file", None)):
+                self.assertEqual(tools.source(name, {})[0], server, name)  # mail_x: nobody can tell which of the two
+            e = engine("mail")
+            body = {"contents": [{"role": "user", "parts": [{"text": f"Find {NAME}"}]}, {"role": "model", "parts": [{"functionCall": {"id": "a", "name": "mcp_mail_search_threads", "args": {}}}]},
+                                 {"role": "user", "parts": [{"functionResponse": {"id": "a", "name": "mcp_mail_search_threads", "response": {"output": f"by {OTHER}"}}}]}]}
+            agy_request(body, e)
+            tags = {n: e.by_value[n] for n in (NAME, OTHER)}
+            for name, real in (("mcp_mail_get_thread", {NAME, OTHER}), ("mcp_my-crm_find", set()), ("mcp_mail_x_find", set()), ("mcp_other_find", set())):
+                shown = tools.restore(e, name, {"q": [tags[NAME], tags[OTHER]]})["q"]
+                self.assertEqual(shown, [n if n in real else tags[n] for n in (NAME, OTHER)], name)
+
     def test_accents_that_a_server_writes_as_codes(self):
         class Words:
             def detect(self, text):
@@ -187,8 +202,11 @@ class ChoiceTests(Settings):
         self.assertEqual(set({s.name for s in CODEX.servers(self.root, ["-C", str(self.project)], {})}), {"notes", "web", "team"})
         self.write(".gemini/config/mcp_config.json", {"mcpServers": {"web": {"serverUrl": "https://mcp.example.com/mcp"}, "gone": {"command": "x", "disabled": True}}})
         self.write("work/project/.agents/mcp_config.json", {"mcpServers": {"team": local}})
+        self.write(".gemini/config/plugins/office/mcp_config.json", {"mcpServers": {"calendar": {"url": "https://mcp.example.com/mcp"}}})
+        self.write("work/project/.agents/plugins/own/mcp_config.json", {"mcpServers": {"tools": local}})
         found = self.found(AGY)
-        self.assertEqual((set(found), found["web"].host, bool(found["gone"].unavailable)), ({"web", "gone", "team"}, "mcp.example.com", True))
+        self.assertEqual((set(found), found["web"].host, bool(found["gone"].unavailable)), ({"web", "gone", "team", "calendar", "tools"}, "mcp.example.com", True))
+        self.assertEqual(set(AGY.format.tools.servers), set(found) - {"gone"})
 
     def test_broken_settings_do_not_stop_a_session(self):
         for text in ("", "{", "[]", '{"mcpServers": 5, "projects": 5, "claudeAiMcpEverConnected": {"a": 1}}', '{"mcpServers": {"a": 5, "b": {}, "c": {"url": 5, "args": 7}}}', '{"projects": {"/": 5}}', "[" * 50_000, "\udcff"):

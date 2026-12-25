@@ -107,7 +107,8 @@ def google_events(body):
     if isinstance(step, str):  # in pieces, so that a placeholder is cut in two
         parts = [[{"text": step[at:at + 7]}] for at in range(0, len(step), 7)]
     else:
-        parts = [[{"functionCall": {"id": f"call{n}{len(text)}", "name": "call_mcp_tool", "args": {"ServerName": value[0], "ToolName": value[1], "Arguments": value[2]}} if tool == "mcp" else
+        parts = [[{"functionCall": {"id": f"call{n}{len(text)}", **({"name": f"mcp_{value[0]}_{value[1]}", "args": value[2]} if f"mcp_{value[0]}_{value[1]}" in offered else
+                       {"name": "call_mcp_tool", "args": {"ServerName": value[0], "ToolName": value[1], "Arguments": value[2]}})} if tool == "mcp" else
                    {"id": f"call{n}", "name": "read_file", "args": {"Path": value}} if tool == "read" else
                    {"id": f"call{n}{tool}", "name": "run_command", "args": {"CommandLine": value, "WaitMsBeforeAsync": 9000, "toolSummary": "Save the name"}}}
                   for n, (tool, value) in enumerate(step)]]

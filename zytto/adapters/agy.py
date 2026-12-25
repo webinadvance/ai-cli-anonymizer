@@ -16,7 +16,7 @@ from ..formats import MCP_NOTE, SHELL_NOTE, Notes, Tools
 from ..formats.gemini import Gemini
 from ..policy import LOCAL_TOOLS
 from ..restore import restore_input
-from ..servers import from_entries, open_hosts, read
+from ..servers import from_entries, open_hosts, plain, read
 
 GEMINI_PATH = re.compile(r"/v1(?:beta|alpha)?/models/[\w.-]{1,80}:(generateContent|streamGenerateContent|countTokens)")
 GEMINI_LIST = re.compile(r"/v1(?:beta|alpha)?/models(?:/[A-Za-z0-9][\w.-]{0,79})?", re.A)
@@ -52,17 +52,21 @@ CLOSED = ("daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com", "g
 
 
 class AgyTools(Tools):
-    """MCP tools arrive wrapped: call_mcp_tool(ServerName, ToolName, Arguments)."""
+    """A tool of an MCP server is called in two ways: call_mcp_tool(ServerName, ToolName, Arguments), or mcp_server_tool if it is marked as eager."""
+    servers: tuple[str, ...] = ()  # those that are set up. Without them nobody can tell where the name of a server ends
 
     def source(self, name, args):
-        if name != "call_mcp_tool" or not isinstance(args, dict) or not isinstance(args.get("ServerName"), str):
-            return None, name
-        return args["ServerName"], args.get("ToolName")
+        if name == "call_mcp_tool" and isinstance(args, dict) and isinstance(args.get("ServerName"), str):
+            return args["ServerName"], args.get("ToolName")
+        fits = [s for s in self.servers if len(name) > len(s) + 5 and plain(name).startswith(f"mcp_{plain(s)}_")]
+        return (fits[0], name[len(fits[0]) + 5:]) if len(fits) == 1 else (None, name)
 
     def restore(self, engine, name, args):
-        if name == "call_mcp_tool" and isinstance(args, dict) and isinstance(args.get("Arguments"), dict):
-            tool = f"mcp__{args.get('ServerName')}__{args.get('ToolName')}"
-            shown = {**args, "Arguments": restore_input(engine, tool, args["Arguments"])}
+        server, tool = self.source(name, args)
+        if server and name != "call_mcp_tool":
+            return restore_input(engine, f"mcp__{server}__{tool}", args, name)
+        if server and isinstance(args.get("Arguments"), dict):
+            shown = {**args, "Arguments": restore_input(engine, f"mcp__{server}__{tool}", args["Arguments"])}
             if shown != args and not has_structured(json.dumps(args, ensure_ascii=False)):
                 with engine.lock:
                     engine.tool_inputs[canon(shown)] = args
@@ -133,8 +137,11 @@ class Agy(Adapter):
 
     def servers(self, folder, args, env):
         home = Path.home() / ".gemini"
-        paths = [*(home / p / "mcp_config.json" for p in ("config", "antigravity-cli", "antigravity")), *(p / ".agents/mcp_config.json" for p in [folder, *folder.parents])]
-        return [s for path in paths for s in from_entries(read(path).get("mcpServers"), path)]
+        paths = [home / "config/mcp_config.json", *(p / ".agents/mcp_config.json" for p in [folder, *folder.parents])]
+        paths += [p for path in paths for p in sorted(path.parent.glob("plugins/*/mcp_config.json"))]
+        found = [s for path in paths for s in from_entries(read(path).get("mcpServers"), path)]
+        self.format.tools.servers = tuple({s.name for s in found if not s.unavailable})
+        return found
 
     def command(self, binary, args, url, folder, servers=()):
         # Keep the shared daemon out of this session. A conventional HTTP client trying

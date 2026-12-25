@@ -25,6 +25,9 @@ def next_step(text, folder, calls, shells):
     """What an attentive model would do: search on every server, then use what the first one returned."""
     tag = lambda before: (re.search(before + r"((?:PERSON|EMAIL|ID)_[0-9a-f]{8})", text) or ["", "NOTHING"])[1]
     asked, noted = tag("mail from "), tag("The boss is ")
+    if AGY and not calls:  # agy tells the model to read this file first
+        return [("read", str(HOME / ".gemini/antigravity-cli/mcp/plain/search_threads.json"))]
+    calls -= AGY
     if not calls:
         return [("mcp", (server, "search_threads", {"query": f"from:{asked} OR {noted}", "pageSize": 5})) for server in SERVERS]
     if calls == len(SERVERS):
@@ -47,15 +50,17 @@ def set_up(client, home, folder, env, log, port):
     else:
         path = home / ".gemini/config/mcp_config.json"
         path.parent.mkdir(parents=True, exist_ok=True)
+        servers["mail"]["tools"] = {name: {"eager": True} for name in ("search_threads", "get_thread")}  # then agy calls them in another way
         path.write_text(json.dumps({"mcpServers": {**servers, "online": {"serverUrl": url}}}), encoding="utf-8")
     for name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md"):
         (folder / name).write_text(f"The boss is {NOTED}.\n", encoding="utf-8")
 
 
 def main():
-    global SERVERS
+    global SERVERS, AGY, HOME
     system.prepare()
     client = next(iter(sys.argv[1:]), "claude")
+    AGY = client.startswith("agy")
     try:
         named = socket.gethostbyname("mail.test") == "127.0.0.1"
     except OSError:
@@ -71,7 +76,7 @@ def main():
     web = None
     try:
         home, state, log = top / "home", top / "state", top / "calls.log"
-        folder = home / "project"
+        HOME, folder = home, home / "project"
         folder.mkdir(parents=True)
         (state / "zytto").mkdir(parents=True)
         models = state / "zytto/models"
@@ -91,7 +96,7 @@ def main():
         zytto = lambda *a: subprocess.run([sys.executable, "-c", offline.LAUNCH, url, *a] if a[0] != "config" else [sys.executable, "-m", "zytto.cli", *a],
                                           cwd=folder, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=int(os.environ.get("BENCH_TIMEOUT", "300")), stdin=subprocess.DEVNULL)
         chosen = [zytto("config", "mail", "typed")]
-        if client != "agy":  # it has no way to leave out one server
+        if not AGY:  # it has no way to leave out one server
             chosen.append(zytto("config", "extra", "off"))
         r = zytto(name, "--no-review", *args)
         calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
@@ -114,7 +119,7 @@ def main():
         "each got back what it returned itself": all((got(s, "get_thread") or {}).get("threadId") == "192bcdeaef801234" and "Zanotti" in str(got(s, "get_thread")) for s in ("mail", "plain")),
         "nothing private went to the provider": bool(seen) and not [w for w in PRIVATE if re.search(rf"(?<!\w){w}(?!\w)", sent)],
     }
-    if client != "agy":
+    if not AGY:
         checks["a server that is off was not called"] = got("extra", "search_threads") is None
     if named:
         checks["an online server is reached"] = "PERSON_" in search["online"]
@@ -122,8 +127,9 @@ def main():
         print("PASS" if ok else "FAIL", what)
     if not all(checks.values()):
         print("Calls:", *calls, sep="\n  ")
-        bodies = [json.loads(s) for s in seen if s.startswith("{")]
-        print("Last request:", json.dumps(bodies[-1], ensure_ascii=False)[-6000:] if bodies else "none")
+        last = next((s for s in reversed(seen) if "functionResponse" in s or "tool_result" in s or "_output" in s), "none")
+        print("Answers of the tools:", *re.findall(r'.{0,60}(?:"functionResponse"|"tool_result"|_output").{0,700}', last), sep="\n  ")
+        print("Around mcp:", *re.findall(r".{0,300}[mM][cC][pP].{0,300}", last)[:12], sep="\n  ")
         print("Results:", re.findall(r".{0,200}(?:Zanotti|Ferrandi|Bertolazzi|8721).{0,100}", sent)[:4])
     return not all(checks.values())
 
