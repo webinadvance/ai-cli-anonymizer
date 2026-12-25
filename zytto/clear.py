@@ -131,5 +131,7 @@ def main(args: list[str]) -> int:
         print("NOT deleted:\n" + "\n".join(f"  {f}" for f in failed), file=sys.stderr)
         return 1
     print("Deleted: key, saved choices, scan history, cache, logs and temporary files. The next session starts with a new key.")
-    print("The history of Claude Code and agy themselves is not touched. It can hold real values.")
+    from . import adapters
+    *some, last = (adapters.load(name).title for name in adapters.names())
+    print(f"The history that {', '.join(some)} and {last} keep themselves is not touched. It can hold real values.")
     return 0

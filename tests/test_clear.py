@@ -9,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from zytto import clear, cli, scan, setup, system, watch
+from zytto import adapters, clear, cli, scan, setup, system, watch
 from zytto.engine import Engine, SpanCache, load_key
 
 NAME = "Marco Quaglierini"
@@ -55,6 +55,8 @@ class ClearTests(unittest.TestCase):
         code, out = self.clear("--yes")
         self.assertEqual(code, 0, out)
         self.assertFalse(self.state.exists() or old.exists())
+        for name in adapters.names():  # each keeps a history of its own, and the user must know
+            self.assertIn(adapters.load(name).title, out)
         self.assertEqual([p.name for p in self.data.rglob("*") if p.is_file() and p.name != "clear.lock"], ["model.onnx"])
         self.assertEqual(self.clear("--yes"), (0, "Nothing to delete.\n"))
 
