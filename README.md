@@ -101,6 +101,14 @@ zytto watch
 zytto claude --zytto-log
 ```
 
+**Delete it all.** The key, your saved choices, the cache, the logs and temporary files left by a crash. It shows the list and asks first:
+
+```sh
+zytto clear                       # --yes doesn't ask
+```
+
+Close your sessions before. The models stay, and so does the history that Claude Code and agy keep themselves, which can hold real values.
+
 Both clients work as usual, except for [a few features](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
 
 ## How it works
