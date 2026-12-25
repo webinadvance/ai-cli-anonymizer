@@ -60,7 +60,8 @@ def claude_blocks(body):
     step = next_step(text, working_folder([body.get("system"), body["messages"]]), text.count('"type": "tool_use"'), [s for s in SHELLS if s in offered])
     if isinstance(step, str):
         return [{"type": "text", "text": step}]
-    return [{"type": "tool_use", "id": f"toolu_{tool}{n}", "name": "Read", "input": {"file_path": value}} if tool == "read" else
+    return [{"type": "tool_use", "id": f"toolu_{n}{len(text)}", "name": "mcp__{}__{}".format(*value), "input": value[2]} if tool == "mcp" else
+            {"type": "tool_use", "id": f"toolu_{tool}{n}", "name": "Read", "input": {"file_path": value}} if tool == "read" else
             {"type": "tool_use", "id": f"toolu_{tool}{n}", "name": tool, "input": {"command": value, "description": "Save the name"}} for n, (tool, value) in enumerate(step)]
 
 
@@ -106,7 +107,8 @@ def google_events(body):
     if isinstance(step, str):  # in pieces, so that a placeholder is cut in two
         parts = [[{"text": step[at:at + 7]}] for at in range(0, len(step), 7)]
     else:
-        parts = [[{"functionCall": {"id": f"call{n}", "name": "read_file", "args": {"Path": value}} if tool == "read" else
+        parts = [[{"functionCall": {"id": f"call{n}{len(text)}", "name": "call_mcp_tool", "args": {"ServerName": value[0], "ToolName": value[1], "Arguments": value[2]}} if tool == "mcp" else
+                   {"id": f"call{n}", "name": "read_file", "args": {"Path": value}} if tool == "read" else
                    {"id": f"call{n}{tool}", "name": "run_command", "args": {"CommandLine": value, "WaitMsBeforeAsync": 9000, "toolSummary": "Save the name"}}}
                   for n, (tool, value) in enumerate(step)]]
     out = []
@@ -129,8 +131,11 @@ def openai_events(body):
     if isinstance(step, str):
         items = [{"type": "message", "id": "msg_1", "role": "assistant", "content": [{"type": "output_text", "text": step, "annotations": []}]}]
     else:
+        if step[0][0] == "mcp":
+            items = [{"type": "function_call", "id": f"fc_{n}{len(text)}", "call_id": f"call_{n}{len(text)}", "namespace": f"mcp__{server}", "name": name, "arguments": json.dumps(args)} for n, (_, (server, name, args)) in enumerate(step)]
+            step = []
         read = lambda path: f"Get-Content -Encoding utf8 '{path}'" if WINDOWS else f"cat '{path}'"
-        items = [{"type": "function_call", "id": f"fc_{n}{tool}", "call_id": f"call_{n}{tool}", "name": "exec_command", "arguments": json.dumps({"cmd": read(value) if tool == "read" else value})}
+        items = items if not step else [{"type": "function_call", "id": f"fc_{n}{tool}", "call_id": f"call_{n}{tool}", "name": "exec_command", "arguments": json.dumps({"cmd": read(value) if tool == "read" else value})}
                  for n, (tool, value) in enumerate(step) if not value.endswith(".pdf")]
         if len(items) < len(step):  # Codex has no tool for PDFs, so the second call only counts
             items.append({"type": "function_call", "id": "fc_9", "call_id": "call_9", "name": "exec_command", "arguments": json.dumps({"cmd": read(f"{folder}/nota.txt")})})

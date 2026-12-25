@@ -117,7 +117,7 @@ class Proxy:
             self.log(path=path if re.fullmatch(r"/v1[a-z]{0,8}[/:][A-Za-z_]{1,60}", path) else "(other)", blocked="unknown endpoint")
             return self.refuse(f"{request.method} {path} is not supported", 404)
         try:
-            payload, as_json, target = await self.checked(route, await request.read(), f"{request.method} {path}")
+            payload, as_json, target = await self.checked(route, await request.read(), f"{request.method} {path}", self.adapter.helper not in request.headers)
         except (Blocked, Refused) as e:
             self.log(path=route.name, blocked="refused by the user" if isinstance(e, Refused) else str(e))
             return self.refuse(str(e))
@@ -145,7 +145,7 @@ class Proxy:
                 raise
             return web.json_response(self.adapter.format.error(502, f"Zytto: provider unreachable ({type(e).__name__})"), status=502)
 
-    async def checked(self, route: Route, raw: bytes, call: str) -> tuple[bytes | None, bool, Path | None]:
+    async def checked(self, route: Route, raw: bytes, call: str, by_user: bool = True) -> tuple[bytes | None, bool, Path | None]:
         """(what may be sent, is the answer a JSON document, its copy in the log). Any exception means that nothing may be sent."""
         if not route.format:
             if not route.check or not raw:
@@ -155,7 +155,7 @@ class Proxy:
             return json.dumps(body).encode(), False, None
         started, scanned = time.monotonic(), self.engine.scanned_chars
         body = json.loads(raw)
-        counts = await asyncio.to_thread(route.format.anonymize, body, self.engine, self.allow_images)
+        counts = await asyncio.to_thread(route.format.anonymize, body, self.engine, self.allow_images, by_user)
         took = time.monotonic() - started
         if self.preview:
             await asyncio.to_thread(self.preview, body)

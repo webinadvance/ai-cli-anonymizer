@@ -5,11 +5,12 @@ import json
 import os
 import re
 
-from . import gmail
 from .approve import FIELDS, SERVER, WINDOW_KEYS
 from .check import has_structured, mask_leaks
 from .collect import canon, texts
 from .engine import Engine
+from .servers import plain
+from .typed import in_search, quote_in_search
 from .policy import LABELS, LOCAL_TOOLS, PLACEHOLDER, SHELL_TOOLS, visible_labels
 from .shell import powershell_quote, quote as shell_quote, script_for
 
@@ -42,7 +43,8 @@ def restore_input(engine: Engine, tool: str, original, declared: str | None = No
     with engine.lock:
         labels = visible_labels(tool, original, engine.by_tag)
         own = frozenset(engine.given_by.get(server_of(tool) or "", ()))
-        contacts = frozenset(engine.gmail_queries) if tool == gmail.SEARCH else frozenset()
+        # mcp__a__b__c could be the tool of a server called a__b, so it gets nothing that the user typed.
+        typed = frozenset(engine.typed_tags) if tool.count("__") == 2 and plain(server_of(tool) or "") in engine.receives else frozenset()
     typing = _may_type(engine, tool, original, own)
 
     def walk(value, key=None, path=(), word=None):
@@ -52,13 +54,12 @@ def restore_input(engine: Engine, tool: str, original, declared: str | None = No
             whole = (declared or tool, path) in engine.int_args and PLACEHOLDER.fullmatch(value)
             quote = word or (powershell_quote if tool == "PowerShell" else _in_shell) if tool in SHELL_TOOLS and key in _COMMAND else _in_regex if tool == "Grep" and (key == "pattern" or key == "Query" and original.get("IsRegex")) else None
             handle = isinstance(key, str) and bool(re.search(r"(?i)(id|ids|token|cursor)$", key))  # nextPageToken and the like
-            allowed = own
-            if tool == gmail.SEARCH and path == ("query",):
-                allowed, quote = own | contacts, gmail.in_search
+            if server_of(tool) and in_search(key):
+                quote = quote_in_search
             if tool in LOCAL_TOOLS and key in ("file_path", "path", "notebook_path") and (tag := PLACEHOLDER.search(value)) \
                     and re.match(r"/|\\\\|[A-Za-z]:[\\/]", engine.by_tag.get(tag[0], "")):
                 value = value[tag.start():]  # a folder guessed in front of a placeholder that is an absolute path
-            shown = engine.restore(value, labels, quote, allowed, handle)
+            shown = engine.restore(value, labels, quote, own | typed, handle)
             if whole and shown != value and re.fullmatch(r"0|[1-9]\d{0,18}", shown):
                 return int(shown)
             return shown

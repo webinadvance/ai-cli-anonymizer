@@ -9,14 +9,14 @@ import re
 from pathlib import Path
 
 from . import Adapter, Route, off
-from .. import WINDOWS, gmail
-from ..approve import SERVER
+from .. import WINDOWS
 from ..check import Blocked, has_structured
 from ..collect import canon
-from ..formats import SHELL_NOTE, Notes, Tools
+from ..formats import MCP_NOTE, SHELL_NOTE, Notes, Tools
 from ..formats.gemini import Gemini
 from ..policy import LOCAL_TOOLS
 from ..restore import restore_input
+from ..servers import from_entries, open_hosts, read
 
 GEMINI_PATH = re.compile(r"/v1(?:beta|alpha)?/models/[\w.-]{1,80}:(generateContent|streamGenerateContent|countTokens)")
 GEMINI_LIST = re.compile(r"/v1(?:beta|alpha)?/models(?:/[A-Za-z0-9][\w.-]{0,79})?", re.A)
@@ -37,7 +37,7 @@ NOTE = ("Some names, contacts, IDs and secrets in this conversation are replaced
         "shorten or explain them. File tools receive the real values. Shell commands never receive secrets. "
         "In shell searches treat a placeholder as fixed text (grep -F, rg -F), never as part of a regular expression. "
         "Never run another cloud AI tool (codex, agy, gemini, claude...) "
-        "in this session: it would read the real files." + SHELL_NOTE)
+        "in this session: it would read the real files. " + MCP_NOTE + SHELL_NOTE)
 PATH_NOTE = (
     "ID placeholders in paths resolve locally. ID_1234abcd.pdf represents a local PDF. "
     "To read one, call read_file directly with Path set to the exact masked path "
@@ -45,7 +45,10 @@ PATH_NOTE = (
     "prepend a directory, or pass it to a shell or another agent. "
     "The extracted PDF text is in response.attachment_text. Copy placeholders exactly."
 )
-GMAIL_NOTE = " For Gmail use call_mcp_tool with ServerName gmail-local. Copy contact placeholders into searches and message IDs into reads."
+
+
+# An MCP server cannot open these.
+CLOSED = ("daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com", "generativelanguage.googleapis.com", "aiplatform.googleapis.com", "play.googleapis.com", "antigravity.google")
 
 
 class AgyTools(Tools):
@@ -59,12 +62,11 @@ class AgyTools(Tools):
     def restore(self, engine, name, args):
         if name == "call_mcp_tool" and isinstance(args, dict) and isinstance(args.get("Arguments"), dict):
             tool = f"mcp__{args.get('ServerName')}__{args.get('ToolName')}"
-            if args.get("ServerName") == SERVER or (engine.gmail_enabled and args.get("ServerName") == gmail.SERVER and args.get("ToolName") in gmail.READ):
-                shown = {**args, "Arguments": restore_input(engine, tool, args["Arguments"])}
-                if shown != args and not has_structured(json.dumps(args, ensure_ascii=False)):
-                    with engine.lock:
-                        engine.tool_inputs[canon(shown)] = args
-                return shown
+            shown = {**args, "Arguments": restore_input(engine, tool, args["Arguments"])}
+            if shown != args and not has_structured(json.dumps(args, ensure_ascii=False)):
+                with engine.lock:
+                    engine.tool_inputs[canon(shown)] = args
+            return shown
         shown = super().restore(engine, name, args)
         if self.names.get(name) in LOCAL_TOOLS and isinstance(shown, dict):
             # agy wants absolute paths, and the model cannot expand a "~" hidden in a placeholder.
@@ -106,8 +108,9 @@ class Agy(Adapter):
     name, title = "agy", "Antigravity CLI"
     upstream = "https://daily-cloudcode-pa.googleapis.com"
     gemini = "https://generativelanguage.googleapis.com"
-    format = Gemini(Notes(NOTE, gmail=GMAIL_NOTE, paths=PATH_NOTE), AgyTools(TOOLS))
+    format = Gemini(Notes(NOTE, paths=PATH_NOTE), AgyTools(TOOLS))
     log = "agy.log"
+    can_leave_out = False
     headers = re.compile(r"(?i)authorization|user-agent|content-type|x-aicode-account-track|client-metadata|accept|"
                          r"x-goog-(?:api-key|ext-525006001-bin|request-reason|api-client|user-project|request-params)")
     query = {"alt": "sse"}
@@ -128,14 +131,18 @@ class Agy(Adapter):
         if not off(env.get("AGY_ADC_AUTH")):
             raise SystemExit("[zytto] AGY_ADC_AUTH is set: Google Cloud credentials are not supported yet. Sign in with a Google account or use a Gemini API key")
 
-    def command(self, binary, args, url, folder, gmail=False):
+    def servers(self, folder, args, env):
+        home = Path.home() / ".gemini"
+        paths = [*(home / p / "mcp_config.json" for p in ("config", "antigravity-cli", "antigravity")), *(p / ".agents/mcp_config.json" for p in [folder, *folder.parents])]
+        return [s for path in paths for s in from_entries(read(path).get("mcpServers"), path)]
+
+    def command(self, binary, args, url, folder, servers=()):
         # Keep the shared daemon out of this session. A conventional HTTP client trying
         # to use the default cloud endpoint directly must fail instead.
         env = {"CLOUD_CODE_URL": url, "GOOGLE_GEMINI_BASE_URL": url}
         for key, value in {"HTTPS_PROXY": "http://127.0.0.1:1", "HTTP_PROXY": "http://127.0.0.1:1",
-                           "NO_PROXY": "localhost,127.0.0.1,::1,oauth2.googleapis.com,accounts.google.com"}.items():
+                           "NO_PROXY": ",".join(["localhost", "127.0.0.1", "::1", "oauth2.googleapis.com", "accounts.google.com", *open_hosts(servers, CLOSED)])}.items():
             env[key] = env[key.lower()] = value
-        env["ZYTTO_GMAIL"] = "1" if gmail else "0"
         return [binary, "--no-server", *args], env
 
     def route(self, method, path):

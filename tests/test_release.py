@@ -82,8 +82,6 @@ class ReleaseTests(TestCase):
                     self.assertEqual(parts[-1], next_part)
                     self.assertEqual("".join(p["text"] for p in parts[:-1]), expected)
 
-    def test_default_no_gmail(self):
-        claude.ADAPTER.command("claude", [], "http://localhost", self.root)
-        self.assertNotIn("gmail-local", (self.root/"mcp.json").read_text())
-        self.assertFalse(self.engine.gmail_enabled)
+    def test_nothing_is_allowed_by_default(self):
+        self.assertEqual(self.engine.receives, frozenset())
         self.assertIsNone(self.engine.approve)

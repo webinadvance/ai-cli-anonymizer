@@ -487,16 +487,14 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
 class LauncherTests(unittest.TestCase):
     def test_command(self):
         with tempfile.TemporaryDirectory() as d:
-            cmd, env = ADAPTER.command("/bin/claude", ["-p", "ciao"], "http://127.0.0.1:1/s", Path(d), gmail=True)
+            cmd, env = ADAPTER.command("/bin/claude", ["-p", "ciao"], "http://127.0.0.1:1/s", Path(d))
             self.assertEqual(cmd[-2:], ["-p", "ciao"])
             self.assertNotIn("127.0.0.1", " ".join(cmd))
             settings = json.loads(Path(cmd[cmd.index("--settings") + 1]).read_text())
             self.assertEqual(settings["env"]["ANTHROPIC_BASE_URL"], env["ANTHROPIC_BASE_URL"])
             self.assertEqual(env["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")
             self.assertTrue(settings["disableClaudeAiConnectors"])
-            self.assertIn("mcp__gmail-local__gmail_send_message", settings["permissions"]["ask"])
-            self.assertNotIn("mcp__gmail-local__gmail_send_message", settings["permissions"]["deny"] + settings["permissions"]["allow"])
-            self.assertEqual(cmd[1], "--mcp-config")
+            self.assertEqual(list(settings["permissions"]), ["deny"])  # what the user allows or is asked about is their choice
             with self.assertRaises(SystemExit):
                 ADAPTER.check(["--settings", "x"], {}, set())
 

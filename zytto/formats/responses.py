@@ -11,7 +11,6 @@ from . import Format, Received
 from ..check import COMMON_KEYS, Blocked, Protocol, mask_leaks
 from ..collect import Collector, canon, known_key, note_numbers
 from ..files import to_text
-from ..gmail import contacts
 from ..restore import in_json, split_safe
 from ..windows import hide_windows
 
@@ -218,8 +217,10 @@ def _only(notes, item) -> bool:
     return isinstance(content, list) and bool(content) and all(isinstance(p, dict) and isinstance(p.get("text"), str) and p["text"] in notes for p in content)
 
 
-def _prompts(items: list) -> set[str]:
-    contents = [i.get("content") for i in items if isinstance(i, dict) and i.get("type", "message") == "message" and i.get("role") == "user"]
+def _prompts(items) -> set[str]:
+    if isinstance(items, str):
+        return {items}
+    contents = [i.get("content") for i in (items if isinstance(items, list) else []) if isinstance(i, dict) and i.get("type", "message") == "message" and i.get("role") == "user"]
     return {t for c in contents for t in ([c] if isinstance(c, str) else [p.get("text") for p in (c if isinstance(c, list) else []) if isinstance(p, dict) and p.get("type") == "input_text"])
             if isinstance(t, str)}
 
@@ -329,6 +330,9 @@ class _Stream:
 class Responses(Format):
     protocol = PROTOCOL
 
+    def prompts(self, body):
+        return _prompts(body.get("input"))
+
     def mask(self, body, engine, images):
         if isinstance(body.get("input"), str):
             body["input"] = [{"type": "message", "role": "user", "content": body["input"]}]
@@ -351,7 +355,6 @@ class Responses(Format):
         for server, item in results:
             _hide_windows(engine, item, server)
 
-        typed = _prompts(items)  # before the text of attached files joins it: a name in a file was not chosen by the user
         for item in items:
             c.item(item)
         c.documents.update(_prompts(items))
@@ -365,7 +368,6 @@ class Responses(Format):
         c.finish()
 
         received.note()
-        contacts(engine, typed)
         if body.get("tools") or body.get("instructions") or any(i["type"] == "additional_tools" for i in items):
             # After the instructions of the client, before the conversation: always the same place, so the provider can reuse its cache.
             at = next((n for n, i in enumerate(items) if i["type"] != "additional_tools" and i.get("role") not in ("developer", "system")), len(items))

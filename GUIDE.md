@@ -43,7 +43,9 @@ Close running sessions before you update.
 
 Zytto never updates itself. When you start a session it asks PyPI for the newest version number, at most once a day, and tells you in one line if there is one. The request holds nothing about you or your files, but like every download it shows PyPI your IP address. `ZYTTO_NO_UPDATE_CHECK=1` in the environment turns it off. On Windows a running program cannot be replaced, so `zytto update` shows the commands to run. Do not use `uv tool upgrade`: it can download several GB of NVIDIA libraries.
 
-Up to 0.3.0b2 this program was called `ai-cli-anonymizer` and its command was `anon`. The install command removes the old version and keeps its models. Its saved choices are kept too, unless Zytto already has its own: the two are not merged. If you had registered the [Gmail adapter](#optional-integrations) for agy, register it again. Options that began with `--anon-` now begin with `--zytto-`.
+Up to 0.3.0b15 Gmail needed the option `--zytto-gmail` and a program that was never published. The option is ignored now: add Google's server, or that program, to your client like any other server.
+
+Up to 0.3.0b2 this program was called `ai-cli-anonymizer` and its command was `anon`. The install command removes the old version and keeps its models. Its saved choices are kept too, unless Zytto already has its own: the two are not merged. Options that began with `--anon-` now begin with `--zytto-`.
 
 ## Try it
 
@@ -88,7 +90,7 @@ Each session with `--zytto-log` first deletes the logs of earlier sessions that 
 
 The proxy connects directly to the provider. HTTP proxy variables are ignored and custom gateways are refused.
 
-During agy sessions the proxy variables block direct web access, so most MCP servers and commands that need the network fail. This is not a firewall: a program that ignores these variables can still connect. Servers started with npx or uvx can delay the first request by a minute. In Codex sessions only Codex itself is cut off like this, with the MCP servers it reaches over the network. Its commands keep your network, but one that uses the network gets no real values.
+During agy sessions the proxy variables block direct web access, so most commands that need the network fail, and so do [MCP servers](#mcp-servers) on your computer that need it. This is not a firewall: a program that ignores these variables can still connect. Servers started with npx or uvx can delay the first request by a minute. In Codex sessions only Codex itself is cut off like this. Its commands keep your network, but one that uses the network gets no real values.
 
 Codex starts with long instructions. Checking them can take up to half a minute in the first session. After that they come from the cache.
 
@@ -109,50 +111,50 @@ Public documents, by kind and by part:
 
 | Kind | Values | Rizzo | GLiNER2 | Rules | All | Asked |
 |---|---|---|---|---|---|---|
-| Names | 438 | 83.3% | 84.9% | 8.9% | 92.9% | 95.8% |
-| Companies | 311 | 38.9% | 71.3% | 12.5% | 82.6% | 96.1% |
+| Names | 438 | 83.3% | 84.7% | 8.9% | 92.9% | 95.8% |
+| Companies | 311 | 38.9% | 72.3% | 12.5% | 83.6% | 96.1% |
 | Addresses | 186 | 87.6% | 90.8% | 1.0% | 96.2% | 98.3% |
 | Phones and emails | 141 | 99.2% | 39.0% | 78.0% | 100% | 100% |
 | Birth dates | 35 | 0.0% | 100% | 0.0% | 100% | 100% |
 | Bank data | 40 | 75.0% | 95.0% | 22.5% | 97.5% | 100% |
-| User names | 18 | 50.0% | 61.1% | 27.7% | 72.2% | 94.4% |
+| User names | 18 | 50.0% | 61.1% | 27.7% | 72.2% | 88.8% |
 | Documents | 24 | 75.0% | 66.6% | 37.5% | 83.3% | 87.5% |
 | Passwords and keys | 28 | 3.5% | 71.4% | 50.0% | 92.8% | 96.4% |
-| **Total** | 1221 | 69.3% | 76.8% | 18.5% | 91.4% | 96.8% |
+| **Total** | 1221 | 69.3% | 76.9% | 18.5% | 91.7% | 96.8% |
 
 Working sessions, by what was sent, the worst first:
 
 | Sent | Values | By itself | Asked | Got through |
 |---|---|---|---|---|
-| `file_list` | 80 | 97.5% | 97.5% | 2 |
-| `invoice` | 63 | 96.8% | 98.4% | 1 |
-| `chat_it` | 218 | 99.5% | 99.5% | 1 |
-| `ticket` | 66 | 98.4% | 100% | 0 |
-| `yaml_config` | 48 | 100% | 100% | 0 |
-| `chat_en` | 200 | 100% | 100% | 0 |
-| `html_page` | 45 | 100% | 100% | 0 |
-| `meeting_notes` | 80 | 100% | 100% | 0 |
-| `json_api` | 63 | 100% | 100% | 0 |
-| `escaped_json` | 72 | 100% | 100% | 0 |
-| `git_diff` | 72 | 100% | 100% | 0 |
-| `csv_file` | 392 | 100% | 100% | 0 |
-| `medical` | 60 | 100% | 100% | 0 |
-| `psql_table` | 56 | 100% | 100% | 0 |
+| `file_list` | 72 | 95.8% | 98.6% | 1 |
+| `git_diff` | 72 | 98.6% | 98.6% | 1 |
+| `invoice` | 77 | 97.4% | 98.7% | 1 |
+| `chat_it` | 201 | 99.5% | 99.5% | 1 |
+| `ticket` | 78 | 98.7% | 100% | 0 |
+| `chat_en` | 207 | 99.5% | 100% | 0 |
+| `escaped_json` | 99 | 100% | 100% | 0 |
+| `yaml_config` | 36 | 100% | 100% | 0 |
+| `medical` | 66 | 100% | 100% | 0 |
+| `csv_file` | 308 | 100% | 100% | 0 |
+| `env_file` | 112 | 100% | 100% | 0 |
 | `code_fixture` | 64 | 100% | 100% | 0 |
-| `mail_thread` | 112 | 100% | 100% | 0 |
+| `meeting_notes` | 100 | 99.0% | 100% | 0 |
+| `json_api` | 90 | 100% | 100% | 0 |
+| `traceback` | 35 | 100% | 100% | 0 |
+| `app_log` | 49 | 100% | 100% | 0 |
+| `psql_table` | 32 | 100% | 100% | 0 |
+| `mail_thread` | 98 | 100% | 100% | 0 |
+| `grep_output` | 44 | 100% | 100% | 0 |
 | `whatsapp` | 40 | 100% | 100% | 0 |
-| `traceback` | 45 | 100% | 100% | 0 |
-| `env_file` | 70 | 100% | 100% | 0 |
-| `sql_dump` | 180 | 100% | 100% | 0 |
-| `grep_output` | 66 | 100% | 100% | 0 |
-| `app_log` | 21 | 100% | 100% | 0 |
+| `sql_dump` | 120 | 100% | 100% | 0 |
+| `html_page` | 15 | 100% | 100% | 0 |
 <!-- /results -->
 
 Rizzo and GLiNER2 are the two models, each alone. "All" is everything together without questions. "Asked" adds the values that the review window offers to hide, as if you accepted all of them.
 
 A value counts as caught only if every letter and digit of it is hidden. Dates, times, amounts, places on their own and internal customer numbers stay visible on purpose, so they do not count. An address counts up to its first comma, a name without its title. Templates such as `[Recipient Name]` and stand-ins such as John Doe are left out.
 
-**Sessions** are whole conversations that `bench/sessions.py` invents: 20 kinds of files and command output, and prompts typed in a hurry, about people from six countries. They are closer to daily work, but the same people wrote them and the tool, so the numbers are higher.
+**Sessions** are whole conversations that `bench/sessions.py` invents: 20 kinds of files and command output, and prompts typed in a hurry, about people from six countries. They are closer to daily work, but the same people wrote them and the tool, so the numbers are higher. Up to 0.3.0b15 every run invented other people, so a few values more or less between those versions say nothing. Since then they are always the same.
 
 **Public documents** were not written for this tool: 100 with private data, picked by a fixed shuffle, from each test set of [Gretel finance](https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual) (Italian and English) and [NVIDIA Nemotron-PII](https://huggingface.co/datasets/nvidia/Nemotron-PII). All of it is synthetic. Some of what counts as missed there is a role such as "Il Licenziante".
 
@@ -168,20 +170,43 @@ uv run --group bench python -m bench.report --print
 
 Without `--print` it writes the results into the README, this guide and `bench/published`. Do that before a push that changes what is masked. The same version gives the same numbers, except for speed. When you improve the detection, look at other people and documents than the published ones: `uv run --group bench python -m bench.sessions --seed 1 --json leaks.json`.
 
-## Optional integrations
+## MCP servers
 
-- `--zytto-type` enables restoration of non-secret values for supported computer-use typing calls on Hyprland. A matching open window enables typing automatically without a separate confirmation.
-- `--zytto-gmail` lets the AI use Gmail through a connector on your computer: a small program (an MCP server) that signs in to your Gmail with your permission. Zytto doesn't include one, and there is no ready-made package to install yet. A connector works with Claude if it
-  - starts as `~/.local/bin/gmail-readonly-mcp` (`gmail-readonly-mcp.exe` on Windows), without arguments, and speaks MCP over standard input and output
-  - names its tools `gmail_list_labels`, `gmail_search_messages`, `gmail_get_message` and `gmail_get_thread`. These run without asking. If it also has `gmail_send_message` and `gmail_trash_messages`, Claude asks you each time. `gmail_mark_read` is always refused
+Every MCP server that you set up in Claude Code, agy or Codex works in a session, without an option. `zytto config` lists them, with every other setting, and is where you choose what each one may receive:
 
-  Other programs called `gmail-readonly-mcp` exist and may name their tools differently. What the connector returns is masked before the AI gets it. Gmail itself receives the real search terms and message IDs.
-- **Other MCP servers** that you set up in Claude Code already work without an option, and what they return is masked. But a server gets back only the real values that it returned itself. If you ask for John Smith, its search receives the placeholder and finds nothing. Planned: let you choose what each server may receive, so that any connector works like Gmail does here.
-- For agy, the optional adapter expects an installation at `~/.local/share/gmail-readonly-mcp` with its own Python environment and server.py exporting the four read tools listed in gmail_agy.py. Register it once. The server entry persists. It exposes no tools without the opt-in environment flag.
+| Level | The server receives |
+|---|---|
+| `placeholders` | Stand-ins such as `PERSON_1a2b3c4d`, and the real values that it returned itself. This is the default |
+| `typed` | Also the names, companies, emails, phones and user names that **you type** in a prompt |
+| `off` | Nothing: its tools are off in sessions of Zytto. agy cannot do this for one session, so use `agy mcp disable` |
 
 ```sh
-agy mcp add gmail-local -- "$HOME/.local/share/gmail-readonly-mcp/.venv/bin/python" -I "$(uv tool dir)/zytto/lib/python3.12/site-packages/zytto/gmail_agy.py"
+zytto config                      # in a terminal it also asks what to change
+zytto config gmail typed
+zytto config notes off
 ```
+
+- **What a server answers is always masked** before the AI gets it. There is no setting to turn that off.
+- **"You type" means your own words.** Clients also put project notes, attached files and summaries into your message. Names in there are not passed on, because whoever wrote the file could otherwise have them looked up or sent somewhere. Text that you paste counts as typed. Passwords, keys and bank data never go to a server that did not return them itself.
+- **An allowed server really gets these values.** If it is online they leave your computer, as they would without Zytto.
+- **Sending and deleting** is up to your client, which asks before it uses a tool of a server unless you told it not to.
+- A choice belongs to one server at one address. If the address or the command changes, or a project brings another server of the same name, it starts with placeholders again. It counts from the next session.
+- agy and Codex are cut off from the internet in a session. They still reach the online servers you set up, but never the AI provider itself. If one says that your sign-in has expired, sign in again outside Zytto, such as with `codex mcp login`. In agy, a server that runs on your computer and needs the internet itself still fails.
+- **Connectors added on claude.ai are off.** They run at Anthropic, which would read everything before it is masked. The same service usually works if you add its own server to the client.
+
+**Gmail** has a server of its own by Google. It needs an OAuth client of yours, which [Google explains](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server). In Claude Code, with the redirect address `http://localhost:8765/callback`:
+
+```sh
+claude mcp add --transport http --callback-port 8765 --client-id YOUR_CLIENT_ID --client-secret gmail https://gmailmcp.googleapis.com/mcp/v1
+claude                            # then /mcp, gmail, Authenticate
+zytto config gmail typed
+```
+
+Tested with an invented server that has the same tools, and checked against the public description of Google's. Nobody has tried it with a real mailbox yet.
+
+## Typing into windows
+
+`--zytto-type` enables restoration of non-secret values for supported computer-use typing calls on Hyprland. A matching open window enables typing automatically without a separate confirmation.
 
 ## Develop and verify
 
@@ -194,6 +219,7 @@ A request goes through these parts, and all but the first two are the same for e
 | `collect.py` | Gathers the texts of a request and masks them together |
 | `engine.py` | Finds values with `rules.py` and the models in `detectors.py`, and swaps them for placeholders. `policy.py` says which findings to believe and what each tool may see |
 | `check.py` | Looks at the finished request once more, without trusting any of the above |
+| `servers.py`, `typed.py` | Which MCP servers there are, what each may receive, and which words the user typed |
 | `proxy.py` | The only part that sends anything |
 | `restore.py` | Puts the real values back into replies and tool calls |
 
@@ -209,11 +235,12 @@ uv run zytto setup                     # the two models, for the benchmarks
 uv run python -m bench.requests
 uv run python -m bench.run --extended
 uv run python -m bench.offline
+uv run python -m bench.mcp
 ```
 
 The unit tests also need Poppler and Tesseract, which `zytto setup --documents` can install.
 
-`bench.offline` runs the installed Claude Code (`claude`), Antigravity CLI (`agy`, `agy-key`) or Codex CLI (`codex`, `codex-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ZYTTO_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models, `bench.offline` and `bench.report` for releases and on request.
+`bench.offline` runs the installed Claude Code (`claude`), Antigravity CLI (`agy`, `agy-key`) or Codex CLI (`codex`, `codex-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. `bench.mcp` does the same with four invented MCP servers and shows what each of them really received. With `ZYTTO_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models, `bench.offline` and `bench.report` for releases and on request.
 
 Every push to `main` that passes the tests on Linux becomes a release on GitHub and PyPI, so `zytto update` finds it. Pull requests are tested on macOS and Windows too. For a push, start that yourself with `gh workflow run test.yml`. `.github/next_version.py` counts the number up from the last tag. To begin another series, such as 0.4, write its first version in `pyproject.toml`.
 

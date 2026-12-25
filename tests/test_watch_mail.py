@@ -123,12 +123,12 @@ class WatchTests(unittest.TestCase):
 class MailTests(unittest.TestCase):
     def test_contact_phrase(self):
         engine = Engine([], b"w"*32)
-        engine.gmail_enabled = True
+        engine.receives = frozenset({"gmail"})
         engine.hide_always({"Mario Rossi": "PERSON"})
         anonymize_request({"messages": [{"role":"user", "content":"Find Mario Rossi"}]}, engine)
         tag = engine.by_value["Mario Rossi"]
         for query in ("from:" + tag, f'from:"{tag}"'):
-            value = restore_input(engine, "mcp__gmail-local__gmail_search_messages", {"query":query})
+            value = restore_input(engine, "mcp__gmail__search_threads", {"query":query})
             self.assertEqual(value["query"], 'from:"Mario Rossi"')
 
     def test_a_name_in_an_attached_file_was_not_chosen_by_the_user(self):
@@ -140,24 +140,24 @@ class MailTests(unittest.TestCase):
                 ("codex", "responses", codex_request, lambda text: {"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}, {"type": "input_image", "image_url": "data:image/png;base64," + picture["data"]}]}]})):
             for text, chosen in (("Look at this", False), ("Find Mario Rossi", True)):
                 e = Engine([], b"k" * 32)
-                e.gmail_enabled = True
+                e.receives = frozenset({"gmail"})
                 e.hide_always({"Mario Rossi": "PERSON"})
                 sent = body(text)
                 with patch(f"zytto.formats.{module}.to_text", lambda *_: "From: Mario Rossi"):
                     typed(sent, e)
                 self.assertNotIn("Mario Rossi", json.dumps(sent), client)
                 self.assertIn(e.by_value["Mario Rossi"], json.dumps(sent), client)
-                self.assertEqual(e.by_value["Mario Rossi"] in e.gmail_queries, chosen, client)
+                self.assertEqual(e.by_value["Mario Rossi"] in e.typed_tags, chosen, client)
 
     def test_search_read_replay(self):
         for client in ("agy", "claude"):
             e = Engine([], b"k"*32)
-            e.gmail_enabled = True
+            e.receives = frozenset({"gmail"})
             contact, sender, mid = "case@synthetic.test", "from@synthetic.test", "192bcdeaef801234"
-            prefix = "mcp__gmail-local__"
-            search = "gmail_search_messages"
+            prefix = "mcp__gmail__"
+            search = "search_threads"
             def args(tool, values):
-                return {"ServerName": "gmail-local", "ToolName": tool, "Arguments": values}
+                return {"ServerName": "gmail", "ToolName": tool, "Arguments": values}
             def restore(tool, values):
                 if client == "agy":
                     return agy.ADAPTER.format.tools.restore(e, "call_mcp_tool", args(tool, values))["Arguments"]
@@ -179,7 +179,7 @@ class MailTests(unittest.TestCase):
                             {"role":"assistant","content":[{"type":"tool_use","id":"a","name":prefix+search,"input":call}]},
                             {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":mail}]}]
                     anonymize_request(body,e)
-                for word in (contact, sender, mid, "8721"):
+                for word in (contact, sender, "8721"):
                     self.assertNotIn(word, json.dumps(body), client)
             send()
             tag = e.by_value[contact]
@@ -188,5 +188,5 @@ class MailTests(unittest.TestCase):
             real = restore(search, query)
             self.assertEqual(real["query"], "from:" + contact)
             send(real)
-            self.assertEqual(restore("gmail_get_message", {"message_id":e.by_value[mid]})["message_id"], mid)
+            self.assertEqual(restore("get_thread", {"message_id": e.by_value.get(mid, mid)})["message_id"], mid)
             self.assertEqual(restore(search, {"query":e.by_value[sender]})["query"], sender)

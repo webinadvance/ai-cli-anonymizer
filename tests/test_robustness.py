@@ -73,7 +73,7 @@ class RobustnessTests(unittest.TestCase):
             with self.subTest(name), patch.object(cli.sys, "argv", ["zytto", name, "--help"]), patch.object(cli.shutil, "which", return_value=None), \
                     patch.object(cli, "load_engine", side_effect=AssertionError), patch("sys.stdout", new_callable=io.StringIO) as out:
                 self.assertEqual(cli.main(), 0)
-                self.assertIn("--zytto-gmail", out.getvalue())
+                self.assertIn("zytto config", out.getvalue())
 
     def test_the_start_says_what_is_in_use(self):
         self.assertIn("standard masking", cli.summary(set()))

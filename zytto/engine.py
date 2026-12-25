@@ -246,8 +246,8 @@ class Engine:
         self.sent: dict[str, str] = {}       # text as the CLI has it -> text as the provider got it
         self.replies: dict[str, str] = {}    # the same for text the provider wrote: replayed exactly
         self.tool_inputs: dict[str, object] = {}
-        self.gmail_enabled = False
-        self.gmail_queries: set[str] = set()  # contact tags from direct prompts only
+        self.typed_tags: set[str] = set()  # placeholders of names and contacts that the user typed
+        self.receives: frozenset[str] = frozenset()  # the MCP servers that may get those, see servers.py
         self.given_by: dict[str, set[str]] = {}  # MCP server -> placeholders of values it gave us itself
         self.scanned_chars = 0
         self._recent_models = {}

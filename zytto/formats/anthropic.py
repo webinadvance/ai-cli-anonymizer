@@ -9,7 +9,6 @@ from ..check import COMMON_KEYS, Blocked, Protocol
 from ..collect import Collector, canon, note_numbers
 from ..engine import Engine
 from ..files import to_text
-from ..gmail import contacts
 from ..policy import PLACEHOLDER
 from ..restore import in_json, split_safe
 from ..windows import hide_windows
@@ -99,8 +98,8 @@ class _Collector(Collector):
             raise Blocked(f"unknown content type {name}")
 
 
-def _prompts(messages: list) -> set[str]:
-    contents = [m.get("content") for m in messages if isinstance(m, dict) and m.get("role") == "user"]
+def _prompts(messages) -> set[str]:
+    contents = [m.get("content") for m in (messages if isinstance(messages, list) else []) if isinstance(m, dict) and m.get("role") == "user"]
     return {t for c in contents for t in ([c] if isinstance(c, str) else [b.get("text") for b in (c if isinstance(c, list) else []) if isinstance(b, dict) and b.get("type") == "text"])
             if isinstance(t, str)}
 
@@ -191,6 +190,9 @@ class Anthropic(Format):
     images = True
     ping = {"type": "ping"}
 
+    def prompts(self, body):
+        return _prompts(body.get("messages"))
+
     def mask(self, body, engine, images):
         messages, system = body.get("messages"), body.get("system")
         if not isinstance(messages, list):
@@ -208,7 +210,6 @@ class Anthropic(Format):
         for i, block in enumerate(system or []):
             if not self.protocol.fixed_text.fullmatch(str(block.get("text", ""))):
                 c.block(system, i, block)
-        typed = _prompts(messages)  # before the text of attached files joins it: a name in a file was not chosen by the user
         for message in messages:
             c.content(message, "content")
         c.documents.update(_prompts(messages))
@@ -220,7 +221,6 @@ class Anthropic(Format):
         c.settle()
 
         received.note()
-        contacts(engine, typed)
         if body.get("tools") or system:
             body["system"] = (system or []) + [{"type": "text", "text": note} for note in self.notes.wanted(engine)]
 

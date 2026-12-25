@@ -9,7 +9,6 @@ from . import Format, Received
 from ..check import COMMON_KEYS, Blocked, Protocol
 from ..collect import Collector, canon, named_secrets, note_numbers
 from ..files import to_text
-from ..gmail import contacts
 from ..paths import path_stems
 from ..restore import in_json, split_safe
 from ..rules import SHORT_CODE_KEY
@@ -166,8 +165,8 @@ class _Collector(Collector):
             self.numbers.append((node, key))
 
 
-def _prompts(contents: list) -> set[str]:
-    return {part["text"] for message in contents if isinstance(message, dict) and message.get("role", "user") == "user"
+def _prompts(contents) -> set[str]:
+    return {part["text"] for message in (contents if isinstance(contents, list) else []) if isinstance(message, dict) and message.get("role", "user") == "user"
             for part in (message["parts"] if isinstance(message.get("parts"), list) else []) if isinstance(part, dict) and isinstance(part.get("text"), str)}
 
 
@@ -271,6 +270,9 @@ class Gemini(Format):
     def identifiers(self, body):
         return _identifiers(body)
 
+    def prompts(self, body):
+        return _prompts(request.get("contents") if isinstance(request := body.get("request", body), dict) else None)
+
     def mask(self, body, engine, images):
         request = body.get("request", body)
         if not isinstance(request, dict) or not isinstance(request.get("contents"), list):
@@ -286,7 +288,6 @@ class Gemini(Format):
         for server, result in results:
             hide_windows(engine, result, server)
 
-        typed = _prompts(request["contents"])  # before the text of attached files joins it: a name in a file was not chosen by the user
         c.walk(body)
         c.documents.update(_prompts(request["contents"]))
         paths = any(next(path_stems(text), None) for text in c.documents)
@@ -295,7 +296,6 @@ class Gemini(Format):
         _join_attachments(c.attached)
 
         received.note()
-        contacts(engine, typed)
         key = "system_instruction" if "system_instruction" in request else "systemInstruction"
         if request.get("tools") or request.get(key):
             notes = self.notes.wanted(engine, paths and bool(request.get("tools")))

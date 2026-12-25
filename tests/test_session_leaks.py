@@ -366,7 +366,7 @@ class SessionLeakTests(unittest.TestCase):
         text = '{ "window_id":2,\t"time":1731234567.123456789, "x":1.0,"x":1e400, "title" : "Notes","n":"\\u00e8 \\/ ok" }'
         sent = self.claude(text)
         self.assertRegex(sent, r"ID_[0-9a-f]{8}")
-        self.assertEqual(sent.replace(self.e.by_value["Notes"], "Notes"), text)
+        self.assertEqual(sent.replace(self.e.by_value["Notes"], "Notes"), text.replace("\\u00e8", "è"))  # the same letter: the detectors must be able to read it
 
     def test_a_title_made_of_data(self):
         for title, earlier in (("0, 0, 1920, 1080", "[0, 0, 1920, 1080]"), ("true, false, null, true, false", "[true, false, null, true, false]")):

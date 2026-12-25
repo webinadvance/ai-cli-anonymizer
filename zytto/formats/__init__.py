@@ -14,15 +14,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol as Interface, final
 
-from .. import WINDOWS, gmail
+from .. import WINDOWS
 from ..check import PLAIN, RANDOM, UUID, Blocked, refuse_private, verify
 from ..collect import texts
 from ..engine import Engine
 from ..policy import PLACEHOLDER
 from ..restore import restore_input, server_of
+from ..typed import remember, unescape
 
 # Ends the note to the model of every client.
 SHELL_NOTE = " In PowerShell put placeholders in single quotes and search with Select-String -SimpleMatch." if WINDOWS else ""
+MCP_NOTE = (
+    "MCP tools receive the values that their server returned itself and, if the user allowed that server, the names and contacts that the user typed. "
+    "So write placeholders in their arguments as they are, also in a search. If such a search finds nothing, tell the user that `zytto config` can allow the server. "
+    "Do not send or save text through them that holds other placeholders: tell the user instead. ")
 TYPING = (
     " One exception: type_text (text) and set_value (value) of computer-use-linux type the real value of any placeholder "
     "except secrets, so use them normally to fill in forms. Always pass the exact window_id from list_windows: without it "
@@ -35,14 +40,13 @@ TYPING = (
 class Notes:
     """What the model is told about placeholders, in the words that fit the client."""
     general: str
-    gmail: str = ""  # with --zytto-gmail
     paths: str = ""  # when the conversation holds paths of files
 
     def wanted(self, engine: Engine, paths: bool = False) -> list[str]:
-        return [note for note, on in ((self.paths, paths), (self.general + (TYPING if engine.approve else ""), True), (self.gmail, engine.gmail_enabled)) if note and on]
+        return [note for note, on in ((self.paths, paths), (self.general + (TYPING if engine.approve else ""), True)) if note and on]
 
     def all(self) -> frozenset[str]:
-        return frozenset({self.general, self.general + TYPING, self.gmail, self.paths} - {""})
+        return frozenset({self.general, self.general + TYPING, self.paths} - {""})
 
 
 class Tools:
@@ -85,19 +89,25 @@ class Format(ABC):
         """Hands every text of the request to a collect.Collector, which masks it in place. Raises Blocked for what it does not know.
         May return counts for the diagnostic log."""
 
+    def prompts(self, body: dict) -> set[str]:
+        """The texts in messages of the user, before anything is masked. typed.py finds the words in them that are really theirs."""
+        return set()
+
     def identifiers(self, body: dict) -> list[tuple[dict, str]]:
         """(container, key) of random numbers made by the client itself, which could look like a card number. They are not checked,
         unless they are anything but whole numbers and UUIDs with one word before them, or hold a value that is known as private."""
         return []
 
     @final
-    def anonymize(self, body: dict, engine: Engine, images: bool = False) -> dict:
-        """Masks the request in place and checks the result, whatever mask() did. Any exception means that it must not be sent."""
+    def anonymize(self, body: dict, engine: Engine, images: bool = False, by_user: bool = True) -> dict:
+        """Masks the request in place and checks the result, whatever mask() did. Any exception means that it must not be sent.
+        by_user: False if the model wrote the messages of the user, as it does for its helpers."""
         if not isinstance(body, dict):
             raise Blocked("expected a JSON object")
         images = images and self.images
         kept = [(box, key, box.pop(key)) for box, key in self.identifiers(body)
                 if isinstance(box.get(key), str) and RANDOM.fullmatch(box[key])]
+        prompts = self.prompts(body) if by_user and engine.receives else ()  # before the text of attached files joins them
         counts = self.mask(body, engine, images)
         verify(body, engine, self.protocol, self.notes.all(), images)
         for box, key, value in kept:
@@ -105,6 +115,7 @@ class Format(ABC):
             # The same UUID can stand in the instructions of the client, where a model may take it for a secret.
             refuse_private(UUID.sub("", value), engine, numbers=False)
             box[key] = value
+        remember(engine, prompts)
         return counts or {}
 
     # -- replies
@@ -146,8 +157,8 @@ class Received:
     def __init__(self, engine: Engine, results: list[tuple[str | None, dict]]):
         self.engine = engine
         for server, node in results:
-            if engine.gmail_enabled and server == gmail.SERVER:
-                gmail.prepare(engine, node)
+            if server:
+                unescape(node)
         self.before = [(server, node, "\n".join(texts(node))) for server, node in results if server]
 
     def note(self) -> None:

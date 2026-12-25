@@ -71,7 +71,7 @@ class Toy(Adapter):
     def __init__(self, upstream, form):
         self.upstream, self.format = upstream, form
 
-    def command(self, binary, args, url, folder, gmail=False):
+    def command(self, binary, args, url, folder, servers=()):
         return [binary, *args], {"TOY_URL": url}
 
     def route(self, method, path):

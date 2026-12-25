@@ -27,6 +27,7 @@ from bench.corpus import cf, iban_it, luhn_number, parse
 from bench.public import covered, replaced
 from bench.through import agy_request, anonymize_request
 
+CITIES = ["Ascoli Piceno", "Belluno", "Caltanissetta", "Corigliano Calabro", "Cuneo", "Forlì", "Lecce", "Oristano", "Riola", "San Vito Sullo Ionio", "Sondrio", "Viterbo"]
 LOCALES = ["it_IT", "it_IT", "it_IT", "en_US", "en_US", "en_GB", "de_DE", "fr_FR", "es_ES"]
 
 
@@ -46,7 +47,7 @@ class Person:
         self.phone = self._phone(r)
         self.street = re.split(r",? (?:Apt|Suite|Apartamento|Piso|Puerta|bis)\b", re.sub(r"\s+", " ", fake.street_address()))[0].strip(" ,") if not self.it else \
             f"{r.choice(['Via', 'Viale', 'Corso', 'Piazza', 'Via'])} {fake.last_name()} {r.randint(1, 180)}"
-        self.city = fake.city()
+        self.city = r.choice(CITIES) if self.it else fake.city()  # Faker picks an Italian one from a set, so another one in every run
         self.company = fake.company().replace("«", "").replace("|", "")
         self.iban = iban_it("X" + "".join(r.choice("0123456789") for _ in range(22))) if self.it else fake.iban()
         self.card = luhn_number("4" + "".join(r.choice("0123456789") for _ in range(14)))
@@ -334,7 +335,7 @@ def make(sessions, seed):
     """[(name, message with marks removed and where they were), ...] for each session."""
     from faker import Faker
     r = random.Random(seed)
-    fakes = {name: Faker(name) for name in set(LOCALES)}
+    fakes = {name: Faker(name) for name in dict.fromkeys(LOCALES)}  # not a set: its order, and with it the people, would change with every run
     for i, f in enumerate(fakes.values()):
         f.seed_instance(seed * 100 + i)
     for _ in range(sessions):

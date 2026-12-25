@@ -8,21 +8,22 @@ import json
 import os
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import Adapter, Route
 from .. import MACOS, WINDOWS, system
-from ..formats import SHELL_NOTE, Notes, Tools
+from ..formats import MCP_NOTE, SHELL_NOTE, Notes, Tools
 from ..formats.responses import Responses
 from ..restore import restore_input, server_of
+from ..servers import from_entries, open_hosts, read
 
 NOTE = ("Some names, contacts, IDs and secrets in this conversation are replaced by placeholders such as "
         "PERSON_1a2b3c4d or SECRET_5e6f7a8b. Treat each one as the real value and copy it exactly; never invent, "
         "shorten or explain them. An ID can stand for a whole absolute path: use ID_1a2b3c4d/file.txt as it is, with nothing in front. "
         "apply_patch and shell commands receive the real values, but shell commands never receive secrets, and commands that use the network "
-        "receive no real value. MCP tools receive only their own values. Do not send or save text through them that holds other placeholders: "
-        "tell the user instead. In shell searches treat a placeholder as fixed text (grep -F, rg -F), never as part of a regular expression. "
+        "receive no real value. " + MCP_NOTE + "In shell searches treat a placeholder as fixed text (grep -F, rg -F), never as part of a regular expression. "
         "Never run another cloud AI tool (codex, agy, gemini, claude...) in this session: it would read the real files." + SHELL_NOTE)
 SHELL = "PowerShell" if WINDOWS else "Bash"
 # Not here, so without real values: write_stdin, because what runs there can be a connection to another computer, and exec, which is a whole program.
@@ -44,6 +45,7 @@ WITH_VALUE = {"-c", "--config", "-m", "--model", "-C", "--cd", "-i", "--image", 
               "--output-last-message", "--output-schema", "--service-tier", "--approvals-reviewer"}
 OLDEST = (0, 160)  # the first that can be told not to use its shared server
 DEAD = "http://127.0.0.1:1"
+CLOSED = ("api.openai.com", "chatgpt.com", "ab.chatgpt.com", "o33249.ingest.us.sentry.io")  # an MCP server cannot open these
 CHECK = "/backend-api/wham/accounts/check"
 ACCOUNT = {CHECK, "/backend-api/wham/usage"}  # Codex does not start without the first. The second is what /status shows
 ANY = "NO_CONSTRAINT"  # the account may use the common server
@@ -109,6 +111,8 @@ class Codex(Adapter):
     chatgpt = "https://chatgpt.com/backend-api/codex"
     format = Responses(Notes(NOTE), CodexTools(TOOLS))
 
+    helper = "x-openai-subagent"
+
     def __init__(self):
         self.places: dict[str, tuple[str, str]] = {}  # account -> the server and the region that OpenAI wants for it
 
@@ -118,8 +122,6 @@ class Codex(Adapter):
                          r"x-codex-(?:turn-state|beta-features|window-id|exclude|exclude-stream-fields|routing-hint)")
 
     def check(self, args, env, options):
-        if "--zytto-gmail" in options:
-            raise SystemExit("[zytto] --zytto-gmail does not work with Codex yet")
         if used := next((v for v in ("OPENAI_BASE_URL", "CODEX_OSS_BASE_URL", "CODEX_EXEC_SERVER_URL") if env.get(v)), None):
             raise SystemExit(f"[zytto] {used} is set: custom gateways are not supported")
         if where := _managed():
@@ -152,7 +154,13 @@ class Codex(Adapter):
             return next((str(p) for p in sorted((Path(binary).parent / "node_modules/@openai").glob("**/bin/codex.exe"))), binary)
         return binary
 
-    def command(self, binary, args, url, folder, gmail=False):
+    def servers(self, folder, args, env):
+        folder = folder / next((v for flag, v in zip(args, args[1:]) if flag in ("-C", "--cd")), "")
+        home = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
+        paths = [home / "config.toml", *(p / ".codex/config.toml" for p in [folder, *folder.parents])]
+        return [s for path in dict.fromkeys(paths) for s in from_entries(read(path, tomllib.loads).get("mcp_servers"), path)]
+
+    def command(self, binary, args, url, folder, servers=()):
         if WINDOWS and not binary.lower().endswith(".exe"):
             raise SystemExit(f"[zytto] codex.exe was not found beside {binary}. Install Codex again")
         _recent(binary)
@@ -165,9 +173,10 @@ class Codex(Adapter):
                     "model_catalog_json": str(_catalog(binary, folder)), "chatgpt_base_url": f"{base}/open/backend-api/", "openai_base_url": DEAD + "/",
                     "analytics.enabled": False, "feedback.enabled": False, "notify": [], "web_search": "disabled", "otel.exporter": "none", "otel.trace_exporter": "none", "otel.metrics_exporter": "none",
                     **{f"features.{name}": False for name in OFF}}
+        settings |= {f"mcp_servers.{s.name}.enabled": False for s in servers if s.level == "off" and not s.unavailable and re.fullmatch(r"[\w-]+", s.name)}
         env = {KEY: key}
         # Whatever else Codex tries to reach must fail. Its commands get back the proxy settings of the user.
-        for name, value in {"HTTPS_PROXY": DEAD, "HTTP_PROXY": DEAD, "ALL_PROXY": DEAD, "NO_PROXY": "localhost,127.0.0.1,::1,auth.openai.com"}.items():
+        for name, value in {"HTTPS_PROXY": DEAD, "HTTP_PROXY": DEAD, "ALL_PROXY": DEAD, "NO_PROXY": ",".join(["localhost", "127.0.0.1", "::1", "auth.openai.com", *open_hosts(servers, CLOSED)])}.items():
             for spelling in (name, name.lower()):
                 env[spelling] = value
                 if "@" not in (own := os.environ.get(spelling, "")):  # an address with a password must not become an argument

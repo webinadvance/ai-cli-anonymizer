@@ -190,7 +190,7 @@ class Other(Adapter):
     def __init__(self, upstream):
         self.upstream = upstream
 
-    def command(self, binary, args, url, folder, gmail=False):
+    def command(self, binary, args, url, folder, servers=()):
         return [binary, *args], {"OTHER_URL": url}
 
     def route(self, method, path):

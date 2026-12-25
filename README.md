@@ -88,13 +88,14 @@ zytto claude --zytto-scan=./contracts "Compare the contracts and list the deadli
 zytto claude --zytto-strict --zytto-preview "Summarize medical-report.pdf"
 ```
 
-**Gmail, for advanced users.** Claude's own Gmail connector is off with Zytto, because it reads your mail on Anthropic's servers, before anything is masked. With a connector that runs on your computer, the AI can still search and read your mail, masked like everything else. Zytto doesn't include one, [here is what it needs](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#optional-integrations):
+**Gmail and other MCP servers.** Every server you add to your client works, with no option. What it answers is masked before the AI gets it. The server itself receives placeholders, until you allow it to get the names, companies, emails and phones **you type**, so that it can search for them:
 
 ```sh
-zytto claude --zytto-gmail "Find the last email from John Smith and write a reply"
+zytto config                      # lists your servers and every setting
+zytto config gmail typed          # "Find the last email from John Smith" now finds it
 ```
 
-*Planned: the same for any MCP server, not only Gmail. [What works today](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#optional-integrations).*
+A name from a file or a web page is never passed on, and neither are passwords. Add the original server of the service to your client, [as here for Gmail](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#mcp-servers). Connectors added on claude.ai stay off: they run at Anthropic, which would read your mail before it is masked.
 
 **See it with your own eyes.** Watch what really leaves your computer, in two terminals:
 
@@ -172,12 +173,12 @@ They work with `zytto claude`, `zytto agy` and `zytto codex`, before or after th
 | `--zytto-scan=FOLDER` | First checks the documents in a folder and lets you pick what to hide |
 | `--zytto-preview` | Shows each request in its final form and waits for your approval |
 | `--zytto-log` | Keeps a copy of what is sent, in plain text on your computer, for `zytto watch` |
-| `--zytto-gmail` | Lets the AI read Gmail through a [connector on your computer](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#optional-integrations), not included |
 | `--zytto-images` | Sends images and PDFs as they are, **unchecked**. Claude only |
 | `--zytto-type` | Lets computer use type real values that are not secrets. Hyprland on Linux only |
 
 | Command | What it does |
 |---|---|
+| `zytto config` | Shows every setting, and what each MCP server may receive |
 | `zytto update` | Installs the newest version |
 | `zytto scan ./documents` | Only picks what to hide, for every later session |
 | `zytto forget` | Removes a saved choice |
@@ -189,43 +190,44 @@ More in the [guide](https://github.com/webinadvance/zytto/blob/main/GUIDE.md), i
 ## How much it catches
 
 <!-- results -->
-Version 0.3.0b8, 2026-12-24, on invented people only. Repeat it yourself: `uv run --group bench python -m bench.report`
+Version 0.3.0b16, 2026-12-25, on invented people only. Repeat it yourself: `uv run --group bench python -m bench.report`
 
-**Working sessions**: 336 requests of Claude Code and agy with prompts, CSV, logs, SQL, `.env`, diffs and mails. 2,113 private values:
+**Working sessions**: 336 requests of Claude Code and agy with prompts, CSV, logs, SQL, `.env`, diffs and mails. 2,015 private values:
 
 | Kind | Values | Masked by itself | | Masked or asked | Got through |
 |---|---|---|---|---|---|
-| Companies | 139 | `███████████████████░` | 97.8% | 99.2% | 1 |
-| Addresses | 159 | `███████████████████░` | 99.3% | 99.3% | 1 |
-| Names | 735 | `███████████████████░` | 99.7% | 99.7% | 2 |
-| Other ID numbers | 36 | `████████████████████` | 100% | 100% | 0 |
-| Cards | 62 | `████████████████████` | 100% | 100% | 0 |
-| Phones | 221 | `████████████████████` | 100% | 100% | 0 |
-| Passwords and keys | 147 | `████████████████████` | 100% | 100% | 0 |
-| Emails | 249 | `████████████████████` | 100% | 100% | 0 |
-| User names | 99 | `████████████████████` | 100% | 100% | 0 |
-| VAT numbers | 57 | `████████████████████` | 100% | 100% | 0 |
-| IBANs | 102 | `████████████████████` | 100% | 100% | 0 |
-| Italian tax codes | 15 | `████████████████████` | 100% | 100% | 0 |
-| Birth dates | 89 | `████████████████████` | 100% | 100% | 0 |
-| IP addresses | 3 | `████████████████████` | 100% | 100% | 0 |
-| **All** | **2,113** | `███████████████████░` | **99.7%** | **99.8%** | **4** |
+| User names | 87 | `███████████████████░` | 98.8% | 98.8% | 1 |
+| Companies | 145 | `███████████████████░` | 97.2% | 99.3% | 1 |
+| Addresses | 163 | `███████████████████░` | 98.7% | 99.3% | 1 |
+| Names | 685 | `███████████████████░` | 99.5% | 99.8% | 1 |
+| Cards | 46 | `████████████████████` | 100% | 100% | 0 |
+| Phones | 200 | `████████████████████` | 100% | 100% | 0 |
+| Passwords and keys | 178 | `████████████████████` | 100% | 100% | 0 |
+| Emails | 234 | `████████████████████` | 100% | 100% | 0 |
+| Birth dates | 83 | `████████████████████` | 100% | 100% | 0 |
+| Other ID numbers | 33 | `████████████████████` | 100% | 100% | 0 |
+| VAT numbers | 48 | `████████████████████` | 100% | 100% | 0 |
+| IBANs | 90 | `████████████████████` | 100% | 100% | 0 |
+| Italian tax codes | 16 | `████████████████████` | 100% | 100% | 0 |
+| IP addresses | 7 | `████████████████████` | 100% | 100% | 0 |
+| **All** | **2,015** | `███████████████████░` | **99.5%** | **99.8%** | **4** |
 
 **Documents written by others**: 300 from public test sets. This is the better guide to what your own documents would give, because the kinds of files above are ours and the detection was improved on them, with other people:
 
 | Documents | Values | Masked by itself | | Masked or asked |
 |---|---|---|---|---|
-| Italian, finance | 430 | `█████████████████░░░` | 86.7% | 94.6% |
-| English, finance | 409 | `██████████████████░░` | 92.1% | 97.5% |
-| English, mixed | 382 | `███████████████████░` | 96.0% | 98.6% |
-| **All** | 1,221 | `██████████████████░░` | **91.4%** | **96.8%** |
+| Italian, finance | 430 | `█████████████████░░░` | 86.9% | 94.6% |
+| English, finance | 409 | `██████████████████░░` | 92.6% | 97.5% |
+| English, mixed | 382 | `███████████████████░` | 96.0% | 98.4% |
+| **All** | 1,221 | `██████████████████░░` | **91.7%** | **96.8%** |
 
-**Speed** (Linux x86_64, 24 threads, no GPU): a turn waits 238 ms more, 95% of them less than 535 ms. A new file of 10,000 characters takes 4.1 s, a request already seen 1.1 ms.
+**Speed** (Linux x86_64, 4 threads, no GPU): a turn waits 378 ms more, 95% of them less than 702 ms. A new file of 10,000 characters takes 5.7 s, a request already seen 1.1 ms.
 
-**False alarms**: 43 in 152 KB of ordinary source code. File paths are hidden on purpose and not counted.
+**False alarms**: 45 in 152 KB of ordinary source code. File paths are hidden on purpose and not counted.
 
 | Version | Sessions, by itself | Sessions, got through | Public documents, by itself | False alarms in code |
 |---|---|---|---|---|
+| 0.3.0b16 | 99.5% | 4 of 2,015 | 91.7% | 45 |
 | 0.3.0b8 | 99.7% | 4 of 2,113 | 91.4% | 43 |
 | 0.3.0b7 | 94.1% | 96 of 2,113 | 90.9% | 43 |
 

@@ -324,8 +324,6 @@ class ClientTests(unittest.TestCase):
             ADAPTER.check(args, {}, set())
         with self.assertRaises(SystemExit):
             ADAPTER.check([], {"OPENAI_BASE_URL": "https://x.test"}, set())
-        with self.assertRaises(SystemExit):
-            ADAPTER.check([], {}, {"--zytto-gmail"})
 
     def test_how_it_starts(self):
         catalog = {"models": [{"slug": "gpt", "tool_mode": "code_mode_only", "use_responses_lite": True}]}

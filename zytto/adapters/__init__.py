@@ -25,6 +25,7 @@ from typing import final
 from ..check import RANDOM, UUID, Blocked, refuse_private
 from ..engine import Engine
 from ..formats import Format
+from ..servers import Server
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,8 @@ class Adapter(ABC):
     headers: re.Pattern  # the request headers that are passed on. Any other stays here
     query: dict[str, str] = {}  # the same for the query: name and the form of its value
     waiting: dict[str, str] = {}  # environment that keeps the client from giving up while the user is choosing
+    helper = ""  # the header that marks a request of a helper of the model, whose prompt the model wrote and not the user
+    can_leave_out = True  # can one MCP server be off in a single session?
     public: re.Pattern | None = None  # names in calls without a conversation that may hold a long number, such as those of cloud projects
 
     # -- starting the client
@@ -57,9 +60,14 @@ class Adapter(ABC):
         """The program to start."""
         return shutil.which(self.name)
 
+    def servers(self, folder: Path, args: list[str], env: dict[str, str]) -> list[Server]:
+        """The MCP servers that the client would start in this folder. One that is not named here works too, and gets placeholders."""
+        return []
+
     @abstractmethod
-    def command(self, binary: str, args: list[str], url: str, folder: Path, gmail: bool = False) -> tuple[list[str], dict[str, str]]:
-        """The command and the environment that send its model traffic to url. folder is private and lives as long as the session."""
+    def command(self, binary: str, args: list[str], url: str, folder: Path, servers: list[Server] = ()) -> tuple[list[str], dict[str, str]]:
+        """The command and the environment that send its model traffic to url. folder is private and lives as long as the session.
+        servers: the MCP servers with the levels the user chose. The tools of those that are off must not be there."""
 
     # -- requests
     @abstractmethod

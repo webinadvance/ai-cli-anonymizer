@@ -39,6 +39,11 @@ def merge(text: str, spans: list[Span]) -> list[Span]:
                 a += 1
             while a < b and text[b - 1] in "_- ":
                 b -= 1
+        if s.label == "EMAIL":  # Mario Rossi <mario@example.com>: one address must not get two placeholders
+            while a < b and text[a] in "<>\"'([ ":
+                a += 1
+            while a < b and text[b - 1] in "<>\"')], ":
+                b -= 1
         if a < b:
             grown.append(Span(a, b, s.label, s.source, s.score))
     grown.sort(key=lambda s: (s.start, -s.end))

@@ -13,13 +13,14 @@ Runs one session of Claude Code, Antigravity CLI or Codex CLI through the local 
                    Claude only
   --zytto-log      keep a copy of every request with conversation content as sent, to see what the provider gets;
                    deletes those of sessions that have ended
-  --zytto-gmail    enable a configured local Gmail MCP server
   --zytto-type     restore non-secret values for typing in matching Hyprland windows (Linux)
   --zytto-preview  approve the final JSON of each model request in a local window
 
 zytto setup [--documents | --no-documents | --ocr-only]
                    Download the models, or check them after an update. Asks whether to add PDFs and images.
                    --ocr-only: only what the unit tests need, without the models
+zytto config [SERVER placeholders|typed|off]
+                   Show all settings, and choose what each MCP server may receive.
 zytto update       Install the newest version. Sessions only tell you when there is one (ZYTTO_NO_UPDATE_CHECK=1 turns that off).
 zytto forget [--all]: remove one saved decision interactively or reset all decisions
 zytto clear [--yes]  Delete everything saved on this computer: key, choices, scan history, cache, logs and leftover
@@ -54,7 +55,7 @@ def say(text: str) -> None:
 
 
 # Every option of a session, with what it does beyond masking in the words of the line shown at the start.
-IN_USE = {"--zytto-images": "images and PDFs are sent UNCHECKED", "--zytto-log": "requests are saved here in plain text", "--zytto-gmail": "Gmail can be read",
+IN_USE = {"--zytto-images": "images and PDFs are sent UNCHECKED", "--zytto-log": "requests are saved here in plain text",
           "--zytto-type": "real values can be typed into windows", "--no-review": "no questions about doubtful values", "--zytto-strict": "strict masking",
           "--zytto-preview": "every request waits for your approval"}
 
@@ -90,6 +91,7 @@ def _scan(args: list[str]) -> int:
 # Everything but a session. Imported only when used: a session must start fast.
 COMMANDS = {
     "setup": lambda args: import_module(".setup", __package__).main(args),
+    "config": lambda args: import_module(".config", __package__).main(args),
     "update": lambda args: import_module(".update", __package__).main(args),
     "watch": lambda args: import_module(".watch", __package__).main(args),
     "clear": lambda args: import_module(".clear", __package__).main(args),
@@ -106,6 +108,8 @@ def parse(argv: list[str]) -> tuple[set[str], list[str], list[str]]:
         name, _, value = arg.partition("=")
         if arg in IN_USE:
             options.add(arg)
+        elif arg == "--zytto-gmail":
+            say("--zytto-gmail is not needed any more: every MCP server works. Choose what it may receive with zytto config")
         elif name == "--zytto-scan":
             to_scan.append(value or ".")
         elif arg.startswith(("--zytto", "--anon")):
@@ -149,7 +153,6 @@ def check_options(options: set[str], adapter: adapters.Adapter) -> None:
 def prepare(engine: Engine, key: bytes, options: set[str], to_scan: list[str], env: dict[str, str]) -> bool:
     """Everything the engine must know before the first request. False if the user cancelled the scan."""
     from . import scan
-    engine.gmail_enabled = "--zytto-gmail" in options
     engine.strict = "--zytto-strict" in options
     if engine.strict:
         say("strict privacy enabled")
@@ -199,12 +202,17 @@ def session(adapter: adapters.Adapter, binary: str, args: list[str], options: se
         proxy.log(failed=type(e).__name__)
         raise
 
+    from . import servers
+    found = servers.with_levels(adapter.servers(Path.cwd(), args, env))
+    engine.receives = servers.receiving(found)
     with tempfile.TemporaryDirectory(prefix="zytto-") as folder:  # mode 0700
-        command, own = adapter.command(binary, args, url, Path(folder), "--zytto-gmail" in options)
+        command, own = adapter.command(binary, args, url, Path(folder), found)
         proxy.log(phase="listening")
         say(summary(options))
-        if found := newer():
-            say(f"{found} is available. Update with: zytto update")
+        if engine.receives:
+            say(f"these MCP servers receive names and contacts you type: {', '.join(sorted({s.name for s in found if servers.plain(s.name) in engine.receives}))}")
+        if newest := newer():
+            say(f"{newest} is available. Update with: zytto update")
         say("ready to check model requests routed through this proxy")
         code = run_client(command, env | own)
     try:
@@ -240,7 +248,7 @@ def main() -> int:
         print(__doc__)
         return 0 if args else 2
     name, *rest = args
-    if rest in (["--help"], ["-h"]) and (name in adapters.names() or name in COMMANDS and name != "watch"):  # it has a text of its own
+    if rest in (["--help"], ["-h"]) and (name in adapters.names() or name in COMMANDS and name not in ("watch", "config")):  # it has a text of its own
         print(__doc__)
         return 0
     if name in COMMANDS:

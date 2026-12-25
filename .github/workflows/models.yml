@@ -60,6 +60,15 @@ jobs:
         run: |
           uv run --no-sync ${{ runner.os == 'Windows' && '--with pywinpty==3.1.2' || '' }} python -m bench.offline codex --screen
           uv run --no-sync ${{ runner.os == 'Windows' && '--with pywinpty==3.1.2' || '' }} python -m bench.offline codex-key --screen
+      - name: What MCP servers receive from each client
+        if: ${{ !cancelled() }}
+        run: |
+          hosts=/etc/hosts
+          [ "$RUNNER_OS" = Windows ] && hosts=/c/Windows/System32/drivers/etc/hosts
+          echo "127.0.0.1 mail.test" | $([ "$RUNNER_OS" = Windows ] || echo sudo) tee -a "$hosts"
+          failed=0
+          for client in claude codex codex-key agy; do uv run --no-sync python -m bench.mcp $client || failed=1; done
+          exit $failed
       - name: Whole sessions with the review windows
         if: ${{ !cancelled() }}
         run: |
