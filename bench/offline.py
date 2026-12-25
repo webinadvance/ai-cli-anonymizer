@@ -21,7 +21,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from zytto import MODELS, WINDOWS
+from zytto import MODELS, WINDOWS, system
 from zytto.policy import COMMON
 from bench.e2e import HERE, NOTE
 
@@ -308,6 +308,7 @@ def prepare(client, home, env, screen=None):
 
 
 def main():
+    system.prepare()  # the console of Windows cannot print everything that a client draws
     review, screen = "--review" in sys.argv, "--screen" in sys.argv
     if unknown := {a for a in sys.argv[1:] if a.startswith("-")} - {"--review", "--screen"}:
         sys.exit(f"unknown option: {' '.join(unknown)}")

@@ -1,6 +1,8 @@
 """What differs between Linux, macOS and Windows. Invented data only."""
 import json
 import os
+import plistlib
+import select
 import shutil
 import signal
 import subprocess
@@ -11,7 +13,7 @@ import time
 import unittest
 from contextlib import suppress
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from zytto import WINDOWS, cli, scan, setup, system
 from bench.through import anonymize_request
@@ -307,10 +309,53 @@ class SystemTests(unittest.TestCase):
 
     def test_policies(self):
         self.assertIsInstance(system.managed_settings(), list)
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)), patch.object(system, "MACOS", False), patch.object(system, "WINDOWS", False):
+            path = Path(folder) / ".claude/remote-settings.json"
+            path.parent.mkdir()
+            path.write_text("{}", encoding="utf-8")
+            self.assertIn((str(path), "{}"), system.managed_settings())
+            for method in ("read_bytes", "iterdir"):
+                with patch.object(Path, method, side_effect=PermissionError), self.assertRaisesRegex(SystemExit, "policy.*cannot be read"):
+                    system.managed_settings()
+        with tempfile.TemporaryDirectory() as folder, patch.object(system, "MACOS", True), patch.object(system, "WINDOWS", False), patch.object(system, "PREFERENCES", Path(folder)):
+            path = Path(folder) / "com.anthropic.claudecode.plist"
+            path.write_bytes(plistlib.dumps({"env": {"ANTHROPIC_BASE_URL": "x"}}))
+            self.assertIn((str(path), '{"env": {"ANTHROPIC_BASE_URL": "x"}}'), system.managed_settings())
+            for broken in (b"bplist00", b"", b"<plist>", b"\xff\xfe"):
+                path.write_bytes(broken)
+                with self.assertRaisesRegex(SystemExit, "policy.*cannot be read"):
+                    system.managed_settings()
         with patch.object(cli.sys, "argv", ["zytto", "claude", "--no-review"]), patch.dict(os.environ, {}, clear=True), \
                 patch.object(system, "managed_settings", return_value=[("policy", '{"env": {"ANTHROPIC_BASE_URL": "x"}}')]), \
                 self.assertRaisesRegex(SystemExit, "policy controls the provider"):
             cli.main()
+
+    @unittest.skipUnless(WINDOWS, "the registry")
+    def test_a_locked_policy_in_the_registry(self):
+        import winreg
+        with patch.object(winreg, "OpenKey", side_effect=PermissionError), self.assertRaisesRegex(SystemExit, "policy.*cannot be read"):
+            system.managed_settings()
+
+    def test_the_review_closes_only_a_window_of_its_own(self):
+        with patch.object(system, "MACOS", True), patch.object(system.sys, "stdin", Mock(**{"isatty.return_value": True})), patch.object(system.os, "ttyname", return_value="/dev/ttys009", create=True), \
+                patch.object(system.subprocess, "Popen") as started:
+            system.close_window()
+        script = started.call_args[0][0][-1]
+        self.assertIn('tty of selected tab is "/dev/ttys009"', script)
+        self.assertIn("if (count of tabs of w) is 1 then close w", script)
+
+    @unittest.skipIf(WINDOWS, "fzf shows it there")
+    def test_the_preview_shows_accents(self):
+        import pty
+        ours, theirs = pty.openpty()
+        code = "import sys; from zytto import scan; sys.exit(not scan._show('Nicolò è qui\\n'.encode()))"
+        env = {k: v for k, v in os.environ.items() if k != "LANG" and not k.startswith("LC_")} | {"TERM": "xterm"}
+        with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.DEVNULL, stdout=theirs, stderr=theirs, env=env) as less:
+            self.assertEqual(less.wait(20), 0)
+        self.assertTrue(select.select([ours], [], [], 5)[0])
+        self.assertIn("Nicolò è qui".encode(), os.read(ours, 4096))  # before the other side is closed: macOS drops the rest then
+        os.close(theirs)
+        os.close(ours)
 
     @unittest.skipUnless(WINDOWS, "batch files")
     def test_batch_files_get_no_commands(self):

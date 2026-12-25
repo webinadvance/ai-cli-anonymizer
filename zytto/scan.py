@@ -327,7 +327,7 @@ def _show(text: bytes) -> bool:
                                 "--bind=q:accept,enter:accept"], input=text, stdout=subprocess.DEVNULL, env=_fzf_env())
         return lines.returncode in (0, 1)
     return not subprocess.run(["less", "-FX"], input=text, env={"PATH": os.environ["PATH"], "TERM": os.environ.get("TERM", "xterm"),
-                                                                "LESSSECURE": "1", "LESSHISTFILE": "-"}).returncode
+                                                                "LESSSECURE": "1", "LESSHISTFILE": "-", "LESSCHARSET": "utf-8"}).returncode
 
 
 def answer_window(path: Path) -> int:

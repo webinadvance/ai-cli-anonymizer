@@ -146,7 +146,7 @@ The answer takes the same way back:
 ```
 
 - **Placeholder** = kind + the first 8 hex digits of `HMAC-SHA256(key, value)`. The key is random, is made on your computer and stays there. The same value always gets the same placeholder, so the AI can still tell people apart and follow them through files.
-- **Before anything leaves**, a second check reads the finished JSON again. If a known private value is still in it, the request is not sent.
+- **Before anything leaves**, a second check reads the finished JSON again. The request is not sent if it still holds a value you chose to hide, a password or key of 8 or more characters that was found before, or something with a fixed form, such as an email, a phone number or an IBAN. It cannot catch everything: a name that only the models found, or a shorter password, would pass it.
 - **Check it yourself**: `zytto claude --zytto-log` in one terminal, `zytto watch` in another.
 
 ## Images and PDFs stay on your computer

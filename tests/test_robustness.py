@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from zytto.adapters import claude
 from zytto import WINDOWS, check, cli, files, scan, system
+from zytto.formats.anthropic import PROTOCOL
 from zytto.restore import restore_input
 from zytto.engine import Engine, SpanCache, load_key
 
@@ -134,7 +135,7 @@ class RobustnessTests(unittest.TestCase):
         for block in ({"type": "tool_use", "id": "a", "name": "t", "input": {"type": "thinking", "x": "a@example.test"}},
                       {"functionCall": {"name": "t", "args": {"type": "fallback", "x": "a@example.test"}}}):
             with self.assertRaises(check.ResidualData):
-                check.verify({"messages": [{"content": [block]}]}, engine)
+                check.verify({"messages": [{"content": [block]}]}, engine, PROTOCOL)
 
     def test_folder_guessed_before_a_masked_absolute_path(self):
         engine = Engine([], b"k" * 32)

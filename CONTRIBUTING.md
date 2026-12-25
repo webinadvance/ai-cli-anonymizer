@@ -41,7 +41,7 @@ A provider with a message format of its own needs one more file, `zytto/formats/
 2. In `restore` and `stream`, put the real values back. `split_safe` tells how much of a streamed text can be shown without cutting a placeholder in two.
 3. Leave `protocol` empty at first: then the last check looks at everything. Name there only what it must pass over, such as text that the provider has signed.
 
-Adapters and formats can't send anything themselves. The proxy refuses addresses the adapter doesn't name and checks each request again before sending it. That second check knows patterns and values already found, but **not a new name in a field the format forgot**, so `mask` matters most.
+Adapters and formats can't send anything themselves. The proxy refuses addresses the adapter doesn't name and checks each request again before sending it. That second check knows fixed forms such as emails, the values the user chose and longer secrets, but **not a name in a field the format forgot**, so `mask` matters most.
 
 ## Before you open a pull request
 

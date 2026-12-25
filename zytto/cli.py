@@ -74,6 +74,12 @@ def load_engine() -> tuple[Engine, bytes]:
     return Engine([Rizzo(), Gliner()], key, SpanCache(STATE / "spans.sqlite", key)), key
 
 
+def _forget(args: list[str]) -> int:
+    from . import scan
+    with running(STATE):
+        return scan.forget(args)
+
+
 def _scan(args: list[str]) -> int:
     from . import scan
     with running(STATE):
@@ -87,7 +93,7 @@ COMMANDS = {
     "update": lambda args: import_module(".update", __package__).main(args),
     "watch": lambda args: import_module(".watch", __package__).main(args),
     "clear": lambda args: import_module(".clear", __package__).main(args),
-    "forget": lambda args: import_module(".scan", __package__).forget(args),
+    "forget": _forget,
     "scan": _scan,
     "pick": lambda args: import_module(".scan", __package__).answer_window(Path(args[0])),  # the review window
 }

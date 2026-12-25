@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import Adapter, Route
-from .. import MACOS, WINDOWS
+from .. import MACOS, WINDOWS, system
 from ..formats import SHELL_NOTE, Notes, Tools
 from ..formats.responses import Responses
 from ..restore import restore_input, server_of
@@ -31,10 +31,12 @@ TOOLS = {"exec_command": SHELL, "shell_command": SHELL, "shell": SHELL, "local_s
 
 KEY = "ZYTTO_KEY"
 OFF = ("apps", "plugins", "remote_plugin", "statsig_gates", "image_generation", "enable_request_compression", "daemon_auto_start",
-       "standalone_web_search", "code_mode", "code_mode_only", "in_app_browser", "browser_use", "remote_control")
+       "standalone_web_search", "code_mode", "code_mode_only", "in_app_browser", "browser_use", "remote_control",
+       "hooks",  # like notify: programs that get the real text and the environment of Codex, with the key of the proxy
+       "system_proxy_fallback", "respect_system_proxy")  # another way out where DEAD is meant to close it
 # Settings that decide where data goes. Nobody may change them for a masked session.
 FIXED = {"model_provider", "model_providers", "openai_base_url", "chatgpt_base_url", "model_catalog_json", "features", "otel", "analytics", "web_search", "notify",
-         "experimental_thread_store", "experimental_realtime_ws_base_url", "oss_provider", "profile", "profiles", "shell_environment_policy"}
+         "experimental_thread_store", "experimental_realtime_ws_base_url", "oss_provider", "profile", "profiles", "shell_environment_policy", "hooks", "feedback"}
 FORBIDDEN = {"--cloud", "--env", "--remote", "--remote-auth-token-env", "--oss", "--local-provider", "--search", "--web-search", "--profile", "-p", "--enable", "--disable"}
 OUTSIDE = {"cloud", "cloud-tasks", "remote-control", "app-server", "exec-server", "mcp-server", "app", "agents", "queue", "tcp-tunnel", "debug app-server"}  # they go around the proxy or outlive it
 ALONE = {"login", "logout", "update", "doctor", "plugin", "mcp", "features", "completion"}
@@ -69,7 +71,7 @@ def _recent(binary: str) -> None:
         said = subprocess.run([binary, "--version"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         return  # what comes next fails too, and says why
-    if (m := re.search(r"(\d+)\.(\d+)\.\d+", said)) and (int(m[1]), int(m[2])) < OLDEST:
+    if (m := re.search(r"(\d+)\.(\d+)\.\d+", said)) and (0, 0) < (int(m[1]), int(m[2])) < OLDEST:  # built from source it says 0.0.0
         raise SystemExit(f"[zytto] Codex {m[0]} is too old. Run codex update, or install {OLDEST[0]}.{OLDEST[1]} or newer the way you installed it")
 
 
@@ -93,7 +95,7 @@ def _managed() -> str | None:
     """A policy of the computer that could put another provider above the settings of the session."""
     folders = [Path(os.environ.get("ProgramData") or r"C:\ProgramData") / "OpenAI/Codex"] if WINDOWS else [Path("/etc/codex")]
     for path in [f / name for f in folders for name in ("managed_config.toml", "requirements.toml")]:
-        if path.exists() and re.search(r"provider|base_url|otel|features|catalog", path.read_text(encoding="utf-8", errors="replace")):
+        if re.search(r"provider|base_url|otel|features|catalog|notify|hooks|feedback|shell_environment_policy", system.policy(path) or ""):
             return str(path)
     if MACOS:
         for path in Path("/Library/Managed Preferences").glob("**/com.openai.codex.plist"):
@@ -161,7 +163,7 @@ class Codex(Adapter):
         settings = {"model_provider": "zytto", **{f"model_providers.zytto.{k}": v for k, v in provider.items()},
                     "model_providers.zytto.env_http_headers.x-zytto-key": KEY,
                     "model_catalog_json": str(_catalog(binary, folder)), "chatgpt_base_url": f"{base}/open/backend-api/", "openai_base_url": DEAD + "/",
-                    "analytics.enabled": False, "web_search": "disabled", "otel.exporter": "none", "otel.trace_exporter": "none", "otel.metrics_exporter": "none",
+                    "analytics.enabled": False, "feedback.enabled": False, "notify": [], "web_search": "disabled", "otel.exporter": "none", "otel.trace_exporter": "none", "otel.metrics_exporter": "none",
                     **{f"features.{name}": False for name in OFF}}
         env = {KEY: key}
         # Whatever else Codex tries to reach must fail. Its commands get back the proxy settings of the user.

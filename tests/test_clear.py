@@ -108,8 +108,8 @@ class ClearTests(unittest.TestCase):
 
     def test_a_crashed_session_does_not_block(self):
         self.fill()
-        code = "import os, sys; from pathlib import Path; from zytto.clear import running\nwith running(Path(sys.argv[1])): print('on', flush=True); sys.stdin.read(1); os._exit(9)"
-        with subprocess.Popen([sys.executable, "-c", code, str(self.state)], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as other:
+        code = "import os, sys; from pathlib import Path; from zytto import system; from zytto.clear import running\nsystem.MEMORY = sys.argv[2]\nwith running(Path(sys.argv[1])): print('on', flush=True); sys.stdin.read(1); os._exit(9)"
+        with subprocess.Popen([sys.executable, "-c", code, str(self.state), str(self.temp)], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as other:
             self.assertEqual(other.stdout.readline().strip(), b"on")
             with self.assertRaisesRegex(SystemExit, "is running"):
                 self.clear("--yes")
@@ -117,6 +117,27 @@ class ClearTests(unittest.TestCase):
         self.assertEqual(len(list((self.state / "running").iterdir())), 1)
         self.assertEqual(self.clear("--yes")[0], 0)
         self.assertFalse(self.state.exists())
+
+    def test_temporary_files_of_a_session_with_another_data_folder_stay(self):
+        self.fill()
+        ours = Path(tempfile.mkdtemp(prefix="zytto-", dir=self.temp))
+        with clear.running(self.data.parent / "elsewhere/state"):
+            code, out = self.clear("--yes")
+            self.assertEqual(code, 0, out)
+            self.assertTrue(ours.exists())
+            self.assertFalse(self.state.exists())
+            self.assertIn("another data folder", out)
+        self.assertEqual(self.clear("--yes")[0], 0)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_forget_is_marked_too(self):
+        def busy(*_):
+            with self.assertRaisesRegex(SystemExit, "is running"):
+                self.clear("--yes")
+            return 7
+        self.fill()
+        with patch.object(cli, "STATE", self.state), patch.object(scan, "forget", busy):
+            self.assertEqual(cli.COMMANDS["forget"]([]), 7)
 
     def test_sessions_and_scans_are_marked(self):
         def busy(*_):

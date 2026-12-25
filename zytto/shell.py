@@ -7,6 +7,19 @@ import shlex
 _HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)(?=\n\t*\2(?:\n|\Z)|\Z)", re.S)
 
 
+_WITH_C = {"sh", "bash", "dash", "zsh", "ksh", "ash", "fish", "csh", "tcsh"}  # run the word after -c
+_ALL = {"powershell", "pwsh", "cmd", "ssh", "su", "watch", "parallel"}  # put all their words together and give them to a shell
+
+
+def script_for(words: list, position: int) -> str | None:
+    """The program that reads this word of a command as a script, or None if the word goes to a program as it is."""
+    for i, word in enumerate(words[:position]):
+        name = re.split(r"[\\/]", word)[-1].lower().removesuffix(".exe") if isinstance(word, str) else ""
+        if name in _ALL or name in _WITH_C and any(isinstance(w, str) and re.fullmatch(r"-\w*c\w*", w) for w in words[i + 1:position]):
+            return name
+    return None
+
+
 def _escape(value: str) -> str:
     return re.sub(r'([\\"$`])', r"\\\1", value)
 

@@ -115,6 +115,18 @@ class RequestTests(unittest.TestCase):
         self.assertEqual((body["prompt_cache_key"], body["store"]), (number, False))
         self.assertNotIn("internal_chat_message_metadata_passthrough", str(body))
 
+    def test_a_key_is_no_setting(self):
+        key = "sk-proj-Ab12Cd34Ef56Gh78Ij90"
+        body = self.masked(user("hi"), prompt_cache_key=key)
+        self.assertRegex(body["prompt_cache_key"], "^SECRET_[0-9a-f]{8}$")
+        for fine in ("aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb", "my-app-v1", "codex/2026-12-25"):
+            self.assertEqual(self.masked(user("hi"), prompt_cache_key=fine)["prompt_cache_key"], fine)
+        for item in ({"type": "compaction", "encrypted_content": key}, {"type": "reasoning", "summary": [], "encrypted_content": key}, user({"type": "encrypted_content", "encrypted_content": key})):
+            with self.assertRaises(Blocked):
+                codex_request(request(item), engine())
+        # Random text can hold anything, but it does not begin like a key.
+        self.masked({"type": "compaction", "encrypted_content": f"gAAAAAB-{key}"})
+
     def test_images_and_pdfs_go_out_as_text(self):
         data = base64.b64encode((PDFS / "text.pdf").read_bytes()).decode()
         e = engine()
@@ -210,6 +222,22 @@ class ReplyTests(unittest.TestCase):
         for found in (events[1]["arguments"], events[2]["item"]["arguments"], events[3]["response"]["output"][0]["arguments"]):
             self.assertEqual(json.loads(found), {"cmd": f"echo '{NAME}'"})
 
+    def test_items_without_an_id(self):
+        args = {"cmd": f"echo '{self.tag}'"}
+        whole = call(args=args)
+        bare = {k: v for k, v in whole.items() if k != "id"}
+        at = {"item_id": "fc_1", "output_index": 0}
+        for added, done, final in ((whole, bare, bare), (whole, bare, whole), (whole, whole, bare), (bare, bare, whole)):
+            for done_at in (at, {"output_index": 0}):
+                with self.subTest(added=added, done=done, final=final, at=done_at), mock.patch.object(FORM.tools, "restore", wraps=FORM.tools.restore) as restore:
+                    copy = lambda x: json.loads(json.dumps(x))
+                    events = self.feed({"type": "response.output_item.added", "output_index": 0, "item": copy(added)}, {"type": "response.function_call_arguments.done", **done_at, "arguments": whole["arguments"]},
+                                       {"type": "response.output_item.done", "output_index": 0, "item": copy(done)}, {"type": "response.completed", "response": {"output": [copy(final)]}})
+                    self.assertEqual(restore.call_count, 1)
+                    self.assertEqual([e["type"].removeprefix("response.") for e in events], ["output_item.added", "function_call_arguments.done", "output_item.done", "completed"])
+                    for found in (events[1]["arguments"], events[2]["item"]["arguments"], events[3]["response"]["output"][0]["arguments"]):
+                        self.assertEqual(json.loads(found), {"cmd": f"echo '{NAME}'"})
+
     def test_which_tools_see_real_values(self):
         def shown(name, args, **extra):
             return json.loads(FORM.item(call(name, args, **extra), self.engine, False)["arguments"])
@@ -232,6 +260,40 @@ class ReplyTests(unittest.TestCase):
             sent = request({**item, "arguments": json.dumps(shown)})
             codex_request(sent, self.engine)
             self.assertEqual(json.loads(sent["input"][0]["arguments"]), args)
+
+    def test_a_command_as_a_list(self):
+        """Its words go to the program as they are. Only what a shell reads as a script is quoted."""
+        tag = self.engine._tag("PERSON", "Elena d'Arc; ls")
+        home = self.engine._tag("ID", "~/Elena d'Arc")
+        bash = self.engine._tag("ID", "/home/demo/my tools/bash")
+        raw, shell, power = "Elena d'Arc; ls", """'Elena d'"'"'Arc; ls'""", "Elena` d`'Arc`;` ls"
+        for name, args in (("shell", lambda words: {"command": words}), ("local_shell", None)):
+            for words, i, shown in ((["grep", "-F", tag, "f.txt"], 2, raw), (["grep", "-c", tag, "f.txt"], 2, raw), ([tag], 0, raw), (["bash", "run.sh", tag], 2, raw), (["cat", home], 1, os.path.expanduser("~/Elena d'Arc")),
+                                    (["bash", "-lc", f"echo {tag}"], 2, f"echo {shell}"), (["/bin/sh", "-c", f"echo {tag}"], 2, f"echo {shell}"), (["env", "A=1", "zsh", "-l", "-c", f"echo {tag}"], 5, f"echo {shell}"),
+                                    ([r"C:\Git\bin\bash.exe", "-e", "-c", f"echo {tag}"], 3, f"echo {shell}"), (["find", ".", "-exec", "sh", "-c", f"echo {tag}", ";"], 5, f"echo {shell}"), (["watch", f"echo {tag}"], 1, f"echo {shell}"),
+                                    (["su", "demo", "--command", f"echo {tag}"], 3, f"echo {shell}"), (["fish", "-c", f"echo {tag}"], 2, f"echo {shell}"),
+                                    (["powershell.exe", "-NoProfile", "-Command", f"echo {tag}"], 3, f"echo {power}"), (["pwsh", f"echo {tag}"], 1, f"echo {power}"), (["cmd", "/c", f"echo {tag}"], 2, f"echo {tag}")):
+                with self.subTest(words=words):
+                    if args:
+                        found = json.loads(FORM.item(call(name, args(list(words))), self.engine, False)["arguments"])["command"]
+                    else:
+                        found = FORM.item({"type": "local_shell_call", "call_id": "c", "action": {"type": "exec", "command": list(words)}}, self.engine, False)["action"]["command"]
+                    self.assertEqual(found, [*words[:i], shown, *words[i + 1:]])
+
+        shown = json.loads(FORM.item(call("shell", {"command": [bash, "-c", f"echo {tag}"]}), self.engine, False)["arguments"])["command"]
+        self.assertEqual(shown, ["/home/demo/my tools/bash", "-c", f"echo {shell}"])
+
+    def test_a_compacted_conversation(self):
+        note = {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": next(iter(FORM.notes.all()))}]}
+        asked = f"who is {self.tag}?"
+        reply = {"object": "response.compaction", "output": [note, {"type": "message", "role": "user", "content": [{"type": "input_text", "text": asked}]}, {"type": "message", "role": "user", "content": asked},
+                                                             {"type": "message", "role": "assistant", "content": None}, {"type": "compaction", "encrypted_content": "gAAAA"}]}
+        shown = FORM.restore(json.loads(json.dumps(reply)), self.engine)["output"]
+        self.assertEqual((shown[1]["content"][0]["text"], shown[2]["content"]), (f"who is {NAME}?",) * 2)
+        body = request(*shown[:3], shown[4], user("go on"), tools=[{"type": "function", "name": "exec_command", "parameters": {}}])
+        codex_request(body, self.engine)
+        self.assertEqual([i["content"][0]["text"] if isinstance(i["content"], list) else i["content"] for i in body["input"] if i.get("role") == "user"], [asked, asked, "go on"])
+        self.assertEqual(json.dumps(body).count("are replaced by placeholders"), 1)
 
     def test_an_mcp_server_gets_its_own_values_back(self):
         items = [call("find", {"x": 1}, namespace="mcp__crm"), {"type": "function_call_output", "call_id": "c1", "output": NAME}]
@@ -278,7 +340,8 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(env[codex.KEY], "topsecret")
         self.assertEqual(command[-3:], ["--no-daemon", "exec", "hi"])
         self.assertIn('model_providers.zytto.base_url="http://127.0.0.1:5/header/v1"', command)
-        self.assertIn("features.apps=false", command)
+        for off in ("features.apps=false", "features.hooks=false", "features.system_proxy_fallback=false", "features.respect_system_proxy=false", "feedback.enabled=false", "notify=[]"):
+            self.assertIn(off, command)
         self.assertEqual(env["HTTPS_PROXY"], codex.DEAD)
 
     @unittest.skipUnless(WINDOWS or os.name == "posix", "")
@@ -299,8 +362,11 @@ class ClientTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text('approval_policy = "never"', encoding="utf-8")
             ADAPTER.check([], {}, set())
-            path.write_text('model_provider = "ours"', encoding="utf-8")
-            with self.assertRaises(SystemExit):
+            for text in ('model_provider = "ours"', 'notify = ["send"]', "[hooks]", "[feedback]\nenabled = true", "[otel]"):
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "controls Codex"):
+                    ADAPTER.check([], {}, set())
+            with mock.patch.object(Path, "read_bytes", side_effect=PermissionError), self.assertRaisesRegex(SystemExit, "cannot be read"):
                 ADAPTER.check([], {}, set())
 
     def test_two_accounts_two_addresses(self):
@@ -314,7 +380,7 @@ class ClientTests(unittest.TestCase):
         self.assertIsNone(ADAPTER.headers.fullmatch(KEY_HEADER))
 
     def test_an_old_version_says_what_to_do(self):
-        for said, fits in (("codex-cli 0.155.0", False), ("codex-cli 0.160.0", True), ("codex-cli 0.181.0-alpha.22", True), ("codex-cli 1.0.0", True), ("?", True)):
+        for said, fits in (("codex-cli 0.155.0", False), ("codex-cli 0.160.0", True), ("codex-cli 0.181.0-alpha.22", True), ("codex-cli 1.0.0", True), ("codex-cli 0.0.0", True), ("?", True)):
             with mock.patch("subprocess.run", return_value=mock.Mock(stdout=said.encode())):
                 if fits:
                     codex._recent("codex")

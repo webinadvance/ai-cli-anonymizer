@@ -9,7 +9,7 @@ import re
 
 from . import Format, Received
 from ..check import COMMON_KEYS, Blocked, Protocol, mask_leaks
-from ..collect import Collector, canon, note_numbers
+from ..collect import Collector, canon, known_key, note_numbers
 from ..files import to_text
 from ..gmail import contacts
 from ..restore import in_json, split_safe
@@ -34,8 +34,8 @@ PROTOCOL = Protocol(
     settings=_SETTINGS, schemas={"text"}, conversation={"input"},
     ids={(kind, key) for kind in _ITEMS for key in ("id", "call_id", "name", "namespace", "status", "phase", "execution", "author", "recipient")},
     sealed_keys={"encrypted_content"})
-# Parts of a reply that a person reads -> the field that holds the text.
-_SHOWN = {"output_text": "text", "refusal": "refusal", "summary_text": "text", "reasoning_text": "text"}
+# Parts of a reply that a person reads, also what they wrote themselves in a compacted conversation -> the field that holds the text.
+_SHOWN = {"output_text": "text", "input_text": "text", "refusal": "refusal", "summary_text": "text", "reasoning_text": "text"}
 # The same while they stream: response.<name>.delta and response.<name>.done
 _STREAMED = {"output_text": "text", "refusal": "refusal", "reasoning_summary_text": "text", "reasoning_text": "text"}
 _DATA = re.compile(r"data:([\w.+/-]{1,100})(?:;[\w=.-]{1,60})*;base64,(.*)", re.S)
@@ -182,7 +182,7 @@ def _logged(kind) -> str:
 
 def _sealed(node: dict) -> None:
     value = node.get("encrypted_content")
-    if value is not None and not (isinstance(value, str) and _CIPHER.fullmatch(value)):
+    if value is not None and not (isinstance(value, str) and _CIPHER.fullmatch(value) and not known_key(value)):
         raise Blocked("encrypted content that is not encrypted")
 
 
@@ -211,6 +211,11 @@ def _readable(node):
     if isinstance(data, str) and ("mimeType" in node or kind in ("image", "audio")):
         return {"type": "text", "text": _file({"file_data": f"data:{node.get('mimeType')};base64,{data}"})}
     return {k: _readable(v) for k, v in node.items()}
+
+
+def _only(notes, item) -> bool:
+    content = item.get("content") if isinstance(item, dict) else None
+    return isinstance(content, list) and bool(content) and all(isinstance(p, dict) and isinstance(p.get("text"), str) and p["text"] in notes for p in content)
 
 
 def _prompts(items: list) -> set[str]:
@@ -246,11 +251,21 @@ class _Stream:
         self.engine, self.form, self.as_json = engine, form, as_json
         self.tails: dict[tuple, tuple[str, dict]] = {}  # part of a message -> (text held back, its last event)
         self.waiting: dict[object, list[dict]] = {}  # call -> its events that say the arguments are complete
-        self.finished: dict[str, dict] = {}  # items by id: restoring one twice could ask the user twice
+        self.finished: dict[object, dict] = {}  # items by place: restoring one twice could ask the user twice
+        self.places: dict[str, int] = {}  # id of an item -> its number in the reply. Some events lack one of the two
+
+    def _place(self, name, number):
+        """One name for an item, whatever an event says about it."""
+        if number is None:
+            return self.places.get(name, name)
+        if name:
+            self.places[name] = number
+        return number
 
     def feed(self, event: dict) -> list[dict]:
         kind = event.get("type")
-        place = event.get("item_id") or event.get("output_index")
+        item = event.get("item") if isinstance(event.get("item"), dict) else {}
+        place = self._place(event.get("item_id") or item.get("id"), event.get("output_index"))
         name, _, step = str(kind).removeprefix("response.").rpartition(".")
         key = (place, name, event.get("content_index"), event.get("summary_index"))
         if name in _STREAMED and step == "delta":
@@ -273,24 +288,24 @@ class _Stream:
             self.waiting.setdefault(place, []).append(event)
             return []
         if kind == "response.output_item.done":
-            return self._item(event)
+            return self._item(event, place)
         if isinstance(event.get("response"), dict) and event["response"].get("output"):
-            event["response"]["output"] = [self.finished.get(i.get("id")) or self.form.item(i, self.engine, self.as_json) for i in event["response"]["output"]]
+            event["response"]["output"] = [self._finished(n, i) or self.form.item(i, self.engine, self.as_json) for n, i in enumerate(event["response"]["output"])]
         if kind in ("response.completed", "response.incomplete", "response.failed", "error"):
             return [*self.rest(), event]
         return [event]
 
-    def _item(self, event: dict) -> list[dict]:
-        item = event["item"]
-        places = {item.get("id"), event.get("output_index")} - {None}
-        out = [e for key in list(self.tails) if key[0] in places for e in self._flush(key)]
-        event["item"] = item = self.form.item(item, self.engine, self.as_json)
-        if item.get("id"):
-            self.finished[item["id"]] = item
-        for place in places:
-            for done in self.waiting.pop(place, []):
-                field = "input" if "input" in done else "arguments"
-                out.append({**done, field: item.get(field, "")})
+    def _finished(self, number: int, item: dict) -> dict | None:
+        found = self.finished.get(self.places.get(item.get("id"), item.get("id")))
+        same = self.finished.get(number, {}) if item.get("type") in CALLS else {}
+        return found or (same if same.get("call_id") == item.get("call_id") else None) or None
+
+    def _item(self, event: dict, place) -> list[dict]:
+        out = [e for key in list(self.tails) if key[0] == place for e in self._flush(key)]
+        event["item"] = self.finished[place] = item = self.form.item(event["item"], self.engine, self.as_json)
+        for done in self.waiting.pop(place, []):
+            field = "input" if "input" in done else "arguments"
+            out.append({**done, field: item.get(field, "")})
         return [*out, event]
 
     def rest(self) -> list[dict]:
@@ -321,6 +336,10 @@ class Responses(Format):
         if not isinstance(items, list):
             raise Blocked("not a Responses request")
         c = _Collector(engine, False, self.protocol)
+
+        # A compacted conversation can hold the note of an earlier request.
+        notes = self.notes.all()
+        items[:] = [i for i in items if not _only(notes, i)]
 
         # First what a detector could miss: files in other places than usual, titles of windows.
         for item in items:
@@ -355,7 +374,9 @@ class Responses(Format):
     def _rest(self, body: dict, c: _Collector) -> None:
         """Every other field at the top. One that a later version of the API adds is text until somebody says otherwise."""
         for key in body.keys() - {"input", "tools", "model"}:
-            if key in self.protocol.settings:
+            if key == "prompt_cache_key" and isinstance(body[key], str) and not _OWN.fullmatch(body[key]):  # any text does, and the same text stays the same
+                c.text(body, key, False)
+            elif key in self.protocol.settings:
                 c.setting(body, key)
             elif key in self.protocol.schemas and isinstance(body[key], dict):
                 c.schema(body[key])
@@ -373,11 +394,12 @@ class Responses(Format):
         """One complete item of a reply with its real values."""
         kind = item.get("type")
         if kind in ("message", "reasoning"):
-            for part in [*(item.get("content") or []), *(item.get("summary") or [])]:
-                if field := _SHOWN.get(part.get("type")):
-                    raw = part[field]
-                    part[field] = engine.restore(raw, quote=in_json if as_json and part["type"] == "output_text" else None)
-                    engine.remember_reply(part[field], raw)
+            texts = [(item, "content")] if isinstance(item.get("content"), str) else [
+                (p, _SHOWN[p["type"]]) for p in [*(item.get("content") or []), *(item.get("summary") or [])] if p.get("type") in _SHOWN]
+            for box, field in texts:
+                raw = box[field]
+                box[field] = engine.restore(raw, quote=in_json if as_json and box["type"] == "output_text" else None)
+                engine.remember_reply(box[field], raw)
         elif kind in CALLS:
             if (args := _arguments(item)) is not None:
                 _put(item, self.tools.restore(engine, full_name(item), args))

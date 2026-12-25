@@ -18,7 +18,7 @@ from pathlib import Path
 from . import DATA, STATE, WINDOWS, system
 
 # The names that tempfile makes from the prefix used in cli.py, files.py and scan.py. Nothing else that starts with zytto- is ours.
-LEFTOVER = re.compile(r"zytto-[a-z0-9_]{8}(\.fzf)?")
+LEFTOVER = re.compile(r"zytto-[a-z0-9_]{8}(\.fzf|\.run)?")
 
 
 def _lock(state: Path):
@@ -30,38 +30,40 @@ def _lock(state: Path):
 @contextmanager
 def running(state: Path):
     """Marks a session or scan, so that nothing is deleted under it. The system frees the mark even after a crash."""
-    folder, held = state / "running", None
+    folder, marks = state / "running", []
     try:
         with _lock(state):
             state.mkdir(mode=0o700, parents=True, exist_ok=True)
             folder.mkdir(mode=0o700, exist_ok=True)
-            fd, name = tempfile.mkstemp(dir=folder)
-            os.close(fd)
-            held = system.hold(Path(name))
+            # The second is for a zytto clear with another data folder, which finds the same temporary files.
+            for place in ({"dir": folder}, {"dir": system.MEMORY or tempfile.gettempdir(), "prefix": "zytto-", "suffix": ".run"}):
+                fd, name = tempfile.mkstemp(**place)
+                os.close(fd)
+                marks.append((name, system.hold(Path(name))))
     except OSError as e:  # such as a disk without locks: not a reason to refuse a session
         print(f"[zytto] This session could not be marked as running ({type(e).__name__}). Do not use zytto clear before it ends.", file=sys.stderr)
     try:
         yield
     finally:
-        if held:
-            held.close()
+        for name, held in marks:
+            if held:
+                held.close()
             try:
                 os.unlink(name)
             except OSError:  # zytto clear deletes it
                 pass
 
 
-def _in_use(state: Path) -> bool:
-    folder = state / "running"
-    for mark in folder.iterdir() if folder.is_dir() else ():
+def _in_use(marks) -> bool:
+    for mark in marks:
         if not (held := system.hold(mark)):
             return True
         held.close()
     return False
 
 
-def _leftovers() -> list[Path]:
-    """Temporary files of a session that crashed. They can hold documents and values in plain text."""
+def _leftovers() -> list[Path] | None:
+    """Temporary files of a session that crashed. They can hold documents and values in plain text. None: one is running, and they may be its own."""
     found = []
     for folder in {Path(f) for f in (system.MEMORY, tempfile.gettempdir()) if f}:
         for path in folder.glob("zytto-*"):
@@ -72,7 +74,10 @@ def _leftovers() -> list[Path]:
             private = WINDOWS or info.st_uid == os.getuid() and not info.st_mode & 0o077  # /tmp belongs to everyone
             if LEFTOVER.fullmatch(path.name) and private and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
                 found.append(path)
-    return sorted(found)
+    try:
+        return None if _in_use(p for p in found if p.suffix == ".run") else sorted(found)
+    except OSError:  # nobody can tell
+        return None
 
 
 def _saved() -> list[Path]:
@@ -101,7 +106,8 @@ def _delete(path: Path) -> list[str]:
 def main(args: list[str]) -> int:
     if args not in ([], ["--yes"]):
         raise SystemExit("usage: zytto clear [--yes]")
-    found = _saved() + _leftovers()
+    marks, left = STATE / "running", _leftovers()
+    found = _saved() + (left or [])
     if not found:
         print("Nothing to delete.")
         return 0
@@ -116,10 +122,11 @@ def main(args: list[str]) -> int:
             return 1
     try:
         with _lock(STATE):
-            if _in_use(STATE):
+            if marks.is_dir() and _in_use(marks.iterdir()):
                 raise SystemExit("[zytto] A session or scan is running. Close it and try again. Nothing was deleted.")
             # Listed again, because something may have been saved during the question. New temporary files were not shown, so they stay.
-            failed = [f for p in dict.fromkeys(_saved() + found) for f in _delete(p)]
+            now = _leftovers()
+            failed = [f for p in [*_saved(), *(p for p in left or [] if p in (now or []))] for f in _delete(p)]
             for folder in (STATE, DATA / "cli-anonymizer"):
                 try:
                     folder.rmdir()
@@ -130,7 +137,9 @@ def main(args: list[str]) -> int:
     if failed:
         print("NOT deleted:\n" + "\n".join(f"  {f}" for f in failed), file=sys.stderr)
         return 1
-    print("Deleted: key, saved choices, scan history, cache, logs and temporary files. The next session starts with a new key.")
+    print(f"Deleted: key, saved choices, scan history, cache, logs{'' if now is None else ' and temporary files'}. The next session starts with a new key.")
+    if now is None:
+        print("Temporary files were left alone, because a session with another data folder is running.")
     from . import adapters
     *some, last = (adapters.load(name).title for name in adapters.names())
     print(f"The history that {', '.join(some)} and {last} keep themselves is not touched. It can hold real values.")

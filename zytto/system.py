@@ -103,16 +103,45 @@ def replace(part, path) -> None:
 
 
 # -- the provider's own policies -------------------------------------------
+PREFERENCES = Path("/Library/Managed Preferences")
+
+
+def _unreadable(where, e: Exception) -> SystemExit:
+    return SystemExit(f"[zytto] {where} is a policy of this computer and cannot be read ({type(e).__name__}). It could override the anonymizer, so no session starts")
+
+
+def policy(path: Path) -> str | None:
+    """The text of a policy, or None if there is none."""
+    try:
+        return path.read_bytes().decode("utf-8", "replace")
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as e:
+        raise _unreadable(path, e) from None
+
+
+def _policies(folder: Path) -> list[Path]:
+    try:
+        return sorted(p for p in folder.iterdir() if p.suffix == ".json")
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as e:
+        raise _unreadable(folder, e) from None
+
+
 def managed_settings() -> list[tuple[str, str]]:
     """(where, text) of every policy that Claude Code puts above the settings of the session."""
     folder = Path("/Library/Application Support/ClaudeCode" if MACOS else r"C:\Program Files\ClaudeCode" if WINDOWS else "/etc/claude-code")
-    files = [folder / "managed-settings.json", *sorted((folder / "managed-settings.d").glob("*.json")), Path.home() / ".claude/remote-settings.json"]
-    out = [(str(p), p.read_text(encoding="utf-8", errors="replace")) for p in files if p.exists()]
+    files = [folder / "managed-settings.json", *_policies(folder / "managed-settings.d"), Path.home() / ".claude/remote-settings.json"]
+    out = [(str(p), text) for p in files if (text := policy(p)) is not None]
     if MACOS:
-        preferences = Path("/Library/Managed Preferences")
-        for p in [preferences / "com.anthropic.claudecode.plist", *preferences.glob("*/com.anthropic.claudecode.plist")]:
-            if p.exists():
-                out.append((str(p), json.dumps(plistlib.loads(p.read_bytes()), default=str)))
+        name = "com.anthropic.claudecode.plist"
+        for p in dict.fromkeys([PREFERENCES / name, PREFERENCES / Path.home().name / name, *PREFERENCES.glob(f"*/{name}")]):
+            if policy(p) is not None:
+                try:
+                    out.append((str(p), json.dumps(plistlib.loads(p.read_bytes()), default=str)))
+                except Exception as e:  # plistlib raises many kinds
+                    raise _unreadable(p, e) from None
     if WINDOWS:
         import winreg
         for root, name in ((winreg.HKEY_LOCAL_MACHINE, "HKLM"), (winreg.HKEY_CURRENT_USER, "HKCU")):
@@ -121,6 +150,8 @@ def managed_settings() -> list[tuple[str, str]]:
                     out.append((rf"{name}\SOFTWARE\Policies\ClaudeCode", str(winreg.QueryValueEx(key, "Settings")[0])))
             except FileNotFoundError:
                 pass
+            except OSError as e:
+                raise _unreadable(rf"{name}\SOFTWARE\Policies\ClaudeCode", e) from None
     return out
 
 
@@ -178,6 +209,8 @@ def close_window() -> None:
     if not MACOS or not sys.stdin.isatty():
         return
     tty = os.ttyname(sys.stdin.fileno())
-    script = f'delay 0.5\ntell application "Terminal" to close (every window whose tty of selected tab is "{tty}") saving no'
+    # Terminal can be set to open everything in tabs: then the window is also that of the session, and stays.
+    script = (f'delay 0.5\ntell application "Terminal"\nrepeat with w in (get every window whose tty of selected tab is "{tty}")\n'
+              "if (count of tabs of w) is 1 then close w saving no\nend repeat\nend tell")
     subprocess.Popen(["/usr/bin/osascript", "-e", script], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

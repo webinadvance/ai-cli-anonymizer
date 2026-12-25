@@ -11,7 +11,7 @@ from .check import has_structured, mask_leaks
 from .collect import canon, texts
 from .engine import Engine
 from .policy import LABELS, LOCAL_TOOLS, PLACEHOLDER, SHELL_TOOLS, visible_labels
-from .shell import powershell_quote, quote as shell_quote
+from .shell import powershell_quote, quote as shell_quote, script_for
 
 
 def server_of(tool: str) -> str | None:
@@ -34,6 +34,9 @@ def _stay_local(tool: str, call):
     return call
 
 
+_COMMAND = ("command", "CommandLine", "cmd")
+
+
 def restore_input(engine: Engine, tool: str, original, declared: str | None = None):
     original = _stay_local(tool, original)
     with engine.lock:
@@ -42,12 +45,12 @@ def restore_input(engine: Engine, tool: str, original, declared: str | None = No
         contacts = frozenset(engine.gmail_queries) if tool == gmail.SEARCH else frozenset()
     typing = _may_type(engine, tool, original, own)
 
-    def walk(value, key=None, path=()):
+    def walk(value, key=None, path=(), word=None):
         if isinstance(value, str):
             if (number := _window_number(engine, tool, key, value)) is not None:
                 return number
             whole = (declared or tool, path) in engine.int_args and PLACEHOLDER.fullmatch(value)
-            quote = (powershell_quote if tool == "PowerShell" else _in_shell) if tool in SHELL_TOOLS and key in ("command", "CommandLine", "cmd") else _in_regex if tool == "Grep" and (key == "pattern" or key == "Query" and original.get("IsRegex")) else None
+            quote = word or (powershell_quote if tool == "PowerShell" else _in_shell) if tool in SHELL_TOOLS and key in _COMMAND else _in_regex if tool == "Grep" and (key == "pattern" or key == "Query" and original.get("IsRegex")) else None
             handle = isinstance(key, str) and bool(re.search(r"(?i)(id|ids|token|cursor)$", key))  # nextPageToken and the like
             allowed = own
             if tool == gmail.SEARCH and path == ("query",):
@@ -60,7 +63,10 @@ def restore_input(engine: Engine, tool: str, original, declared: str | None = No
                 return int(shown)
             return shown
         if isinstance(value, list):
-            return [walk(v, key, path) for v in value]
+            if tool not in SHELL_TOOLS or key not in _COMMAND:
+                return [walk(v, key, path) for v in value]
+            words = [engine.restore(v, labels, None, own) if isinstance(v, str) else v for v in value]  # the shell itself can be a placeholder
+            return [walk(v, key, path, _in_word(words, i)) for i, v in enumerate(value)]
         if isinstance(value, dict):
             return {engine.restore(k, labels, None, own): walk(v, k, (*path, k)) for k, v in value.items()}
         return value
@@ -113,6 +119,16 @@ def _may_type(engine: Engine, tool: str, call, own: frozenset) -> frozenset:
     if engine.approve({k: v if (n := _window_number(engine, tool, k, v)) is None else n for k, v in call.items()}):
         return own | ask.keys()
     return own - ask.keys()
+
+
+def _in_word(words: list, position: int):
+    """The same for a command that is a list of words: no shell reads them, unless one of them starts it."""
+    program = script_for(words, position)
+    if program is None:
+        return lambda _text, _position, value: os.path.expanduser(value) if value.startswith("~/") else value
+    if program == "cmd":  # its rules are its own, so only what needs none goes in
+        return lambda _text, _position, value: value if re.fullmatch(r"[\w+=:./\\-]+", value) else None
+    return powershell_quote if program in ("powershell", "pwsh") else _in_shell
 
 
 def _in_shell(text: str, position: int, value: str) -> str:

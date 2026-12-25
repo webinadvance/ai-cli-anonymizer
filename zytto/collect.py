@@ -188,6 +188,11 @@ def note_numbers(engine: Engine, tool) -> None:
         engine.int_args = {a for a in engine.int_args if a[0] != tool.get("name")} | whole  # the tool may have changed
 
 
+def known_key(text: str) -> bool:
+    """Does it begin like the keys of a known provider, such as sk-…?"""
+    return any(s.label == "SECRET" and s.start == 0 for s in rules.detect(text[:200]))
+
+
 def named_secrets(name: str, value) -> list[str]:
     """The examples and defaults of a parameter called password, api_key and the like. A short word such as "auto" is a choice."""
     if not SECRET_KEY.search(name):
