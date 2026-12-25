@@ -99,6 +99,8 @@ def google_events(body):
     request = body.get("request", body)
     offered = [f["name"] for g in request.get("tools") or [] for f in g.get("functionDeclarations", [])]
     text = json.dumps(request["contents"], ensure_ascii=False)
+    # The one tool for all tools of MCP servers. Its name is not the same in every version.
+    any_tool = next((f["name"] for g in request.get("tools") or [] for f in g.get("functionDeclarations", []) if {"ServerName", "ToolName"} <= (f.get("parameters") or {}).get("properties", {}).keys()), "call_mcp_tool")
     if "read_file" not in offered:
         step = "ok"
     else:
@@ -108,7 +110,7 @@ def google_events(body):
         parts = [[{"text": step[at:at + 7]}] for at in range(0, len(step), 7)]
     else:
         parts = [[{"functionCall": {"id": f"call{n}{len(text)}", **({"name": f"mcp_{value[0]}_{value[1]}", "args": value[2]} if f"mcp_{value[0]}_{value[1]}" in offered else
-                       {"name": "call_mcp_tool", "args": {"ServerName": value[0], "ToolName": value[1], "Arguments": value[2]}})} if tool == "mcp" else
+                       {"name": any_tool, "args": {"ServerName": value[0], "ToolName": value[1], "Arguments": value[2]}})} if tool == "mcp" else
                    {"id": f"call{n}", "name": "read_file", "args": {"Path": value}} if tool == "read" else
                    {"id": f"call{n}{tool}", "name": "run_command", "args": {"CommandLine": value, "WaitMsBeforeAsync": 9000, "toolSummary": "Save the name"}}}
                   for n, (tool, value) in enumerate(step)]]

@@ -111,6 +111,31 @@ class TypedTests(unittest.TestCase):
             for server, value in (("crm", OTHER), ("mail", tag)):
                 self.assertEqual(call(client, e, server, {"name": tag}), {"name": value}, (client, server))
 
+    def test_agy_names_its_tool_and_the_server(self):
+        """The name of the tool differs between versions and models. The server itself must not become a placeholder, or nobody can call it."""
+        class Person:
+            def detect(self, text):
+                return [Span(0, len(text), "PERSON", "gliner", .9)] if text in ("Plain", "Find_it") else []
+        for tool in ("call_mcp_tool", "some_other_name"):
+            e = Engine([Person()], b"k" * 32)
+            e.receives = frozenset({"plain"})
+            e.hide_always({NAME: "PERSON", OTHER: "PERSON"})
+            args = {"ServerName": "Plain", "ToolName": "Find_it", "Arguments": {"q": "x"}}
+            body = {"contents": [{"role": "user", "parts": [{"text": f"Find {NAME}"}]}, {"role": "model", "parts": [{"functionCall": {"id": "a", "name": tool, "args": dict(args)}}]},
+                                 {"role": "user", "parts": [{"functionResponse": {"id": "a", "name": tool, "response": {"output": f"by {OTHER}"}}}]}]}
+            agy_request(body, e)
+            self.assertEqual(body["contents"][1]["parts"][0]["functionCall"]["args"], args)
+            tags = [e.by_value[n] for n in (NAME, OTHER)]
+            shown = AGY.format.tools.restore(e, tool, {**args, "Arguments": {"q": tags}})
+            self.assertEqual(shown, {**args, "Arguments": {"q": [NAME, OTHER]}})
+            # The user hid this very word: then it is hidden here too, and comes back in the call.
+            e.hide_always({"Plain": "ORG"})
+            body["contents"][1]["parts"][0]["functionCall"]["args"] = dict(args)
+            agy_request(body, e)
+            hidden = body["contents"][1]["parts"][0]["functionCall"]["args"]
+            self.assertNotIn("Plain", json.dumps(body))
+            self.assertEqual(AGY.format.tools.restore(e, tool, {**hidden, "Arguments": {"q": tags}}), {**args, "Arguments": {"q": [NAME, OTHER]}})
+
     def test_the_direct_names_of_agy(self):
         """A tool marked as eager is called mcp_server_tool there, not through call_mcp_tool."""
         tools = AGY.format.tools

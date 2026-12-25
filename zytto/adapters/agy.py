@@ -52,25 +52,30 @@ CLOSED = ("daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com", "g
 
 
 class AgyTools(Tools):
-    """A tool of an MCP server is called in two ways: call_mcp_tool(ServerName, ToolName, Arguments), or mcp_server_tool if it is marked as eager."""
+    """A tool of an MCP server is called in two ways: by one tool for all, which gets ServerName, ToolName and Arguments and has another name
+    in some versions, or as mcp_server_tool if it is marked as eager."""
     servers: tuple[str, ...] = ()  # those that are set up. Without them nobody can tell where the name of a server ends
 
     def source(self, name, args):
-        if name == "call_mcp_tool" and isinstance(args, dict) and isinstance(args.get("ServerName"), str):
-            return args["ServerName"], args.get("ToolName")
+        if isinstance(args, dict) and isinstance(args.get("ServerName"), str):
+            return args["ServerName"], args.get("ToolName", name)
         fits = [s for s in self.servers if len(name) > len(s) + 5 and plain(name).startswith(f"mcp_{plain(s)}_")]
         return (fits[0], name[len(fits[0]) + 5:]) if len(fits) == 1 else (None, name)
 
     def restore(self, engine, name, args):
-        server, tool = self.source(name, args)
-        if server and name != "call_mcp_tool":
-            return restore_input(engine, f"mcp__{server}__{tool}", args, name)
-        if server and isinstance(args.get("Arguments"), dict):
-            shown = {**args, "Arguments": restore_input(engine, f"mcp__{server}__{tool}", args["Arguments"])}
+        if isinstance(args, dict) and isinstance(args.get("ServerName"), str):
+            real = {k: engine.restore(args[k]) if isinstance(args[k], str) else args[k] for k in ("ServerName", "ToolName") if k in args}
+            server, tool = self.source(name, real)
+            inside = isinstance(args.get("Arguments"), dict)
+            given = restore_input(engine, f"mcp__{server}__{tool}", args["Arguments"] if inside else {k: v for k, v in args.items() if k not in real})
+            shown = {**args, **real, **({"Arguments": given} if inside else given)}
             if shown != args and not has_structured(json.dumps(args, ensure_ascii=False)):
                 with engine.lock:
                     engine.tool_inputs[canon(shown)] = args
             return shown
+        server, tool = self.source(name, args)
+        if server:
+            return restore_input(engine, f"mcp__{server}__{tool}", args, name)
         shown = super().restore(engine, name, args)
         if self.names.get(name) in LOCAL_TOOLS and isinstance(shown, dict):
             # agy wants absolute paths, and the model cannot expand a "~" hidden in a placeholder.

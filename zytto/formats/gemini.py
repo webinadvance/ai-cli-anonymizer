@@ -149,8 +149,8 @@ class _Collector(Collector):
                 self.number(node, key, value)
 
     def is_code(self, node, key, value: str, inside: bool, dynamic: bool, call: bool) -> bool:
-        if dynamic:
-            return False
+        if dynamic:  # a call goes to a server by its name. If the user hid this very word, it comes back in the call
+            return key in ("ServerName", "ToolName") and "ServerName" in node and not inside and bool(_WORD.fullmatch(value)) and not self.leaks(value)
         if key in self.protocol.sealed_keys or node is self.body and key in ("model", "project", "requestId", "userAgent", "requestType"):
             return True
         # The id and name of a call pair it with its result.

@@ -129,6 +129,7 @@ def main():
         print("Calls:", *calls, sep="\n  ")
         last = next((s for s in reversed(seen) if "functionResponse" in s or "tool_result" in s or "_output" in s), "none")
         print("Answers of the tools:", *re.findall(r'.{0,60}(?:"functionResponse"|"tool_result"|_output").{0,700}', last), sep="\n  ")
+        print("Tools offered:", re.findall(r'"name": "([\w-]+)", "(?:description|parameters|input_schema)', last))
         print("Around mcp:", *re.findall(r".{0,300}[mM][cC][pP].{0,300}", last)[:12], sep="\n  ")
         print("Results:", re.findall(r".{0,200}(?:Zanotti|Ferrandi|Bertolazzi|8721).{0,100}", sent)[:4])
     return not all(checks.values())
