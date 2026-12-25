@@ -12,7 +12,7 @@ from unittest.mock import patch
 from zytto import watch
 from zytto.adapters import agy
 from zytto.engine import Engine
-from bench.through import agy_request, anonymize_request
+from bench.through import agy_request, anonymize_request, codex_request
 from zytto.restore import restore_input
 from zytto.adapters import load
 from zytto.proxy import Proxy
@@ -130,6 +130,24 @@ class MailTests(unittest.TestCase):
         for query in ("from:" + tag, f'from:"{tag}"'):
             value = restore_input(engine, "mcp__gmail-local__gmail_search_messages", {"query":query})
             self.assertEqual(value["query"], 'from:"Mario Rossi"')
+
+    def test_a_name_in_an_attached_file_was_not_chosen_by_the_user(self):
+        """Whoever wrote the file could have the mail searched for a name of theirs."""
+        picture = {"data": "iVBORw0KGgo="}
+        for client, module, typed, body in (
+                ("claude", "anthropic", anonymize_request, lambda text: {"messages": [{"role": "user", "content": [{"type": "text", "text": text}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", **picture}}]}]}),
+                ("agy", "gemini", agy_request, lambda text: {"contents": [{"role": "user", "parts": [{"text": text}, {"inlineData": {"mimeType": "image/png", **picture}}]}]}),
+                ("codex", "responses", codex_request, lambda text: {"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}, {"type": "input_image", "image_url": "data:image/png;base64," + picture["data"]}]}]})):
+            for text, chosen in (("Look at this", False), ("Find Mario Rossi", True)):
+                e = Engine([], b"k" * 32)
+                e.gmail_enabled = True
+                e.hide_always({"Mario Rossi": "PERSON"})
+                sent = body(text)
+                with patch(f"zytto.formats.{module}.to_text", lambda *_: "From: Mario Rossi"):
+                    typed(sent, e)
+                self.assertNotIn("Mario Rossi", json.dumps(sent), client)
+                self.assertIn(e.by_value["Mario Rossi"], json.dumps(sent), client)
+                self.assertEqual(e.by_value["Mario Rossi"] in e.gmail_queries, chosen, client)
 
     def test_search_read_replay(self):
         for client in ("agy", "claude"):

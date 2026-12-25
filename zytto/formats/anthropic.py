@@ -99,6 +99,12 @@ class _Collector(Collector):
             raise Blocked(f"unknown content type {name}")
 
 
+def _prompts(messages: list) -> set[str]:
+    contents = [m.get("content") for m in messages if isinstance(m, dict) and m.get("role") == "user"]
+    return {t for c in contents for t in ([c] if isinstance(c, str) else [b.get("text") for b in (c if isinstance(c, list) else []) if isinstance(b, dict) and b.get("type") == "text"])
+            if isinstance(t, str)}
+
+
 def _results(messages: list, tools: Tools) -> list[tuple[str | None, dict]]:
     """(MCP server or None, block) for the result of every tool."""
     blocks = [b for m in messages if isinstance(m, dict) and isinstance(m.get("content"), list) for b in m["content"] if isinstance(b, dict)]
@@ -202,13 +208,10 @@ class Anthropic(Format):
         for i, block in enumerate(system or []):
             if not self.protocol.fixed_text.fullmatch(str(block.get("text", ""))):
                 c.block(system, i, block)
-        prompts = set()
+        typed = _prompts(messages)  # before the text of attached files joins it: a name in a file was not chosen by the user
         for message in messages:
             c.content(message, "content")
-            if message.get("role") == "user":
-                content = message["content"]
-                prompts.update([content] if isinstance(content, str) else [b["text"] for b in content if b.get("type") == "text"])
-        c.documents.update(prompts)
+        c.documents.update(_prompts(messages))
         for tool in body.get("tools") or []:
             note_numbers(engine, tool)
             c.schema(tool)
@@ -217,7 +220,7 @@ class Anthropic(Format):
         c.settle()
 
         received.note()
-        contacts(engine, prompts)
+        contacts(engine, typed)
         if body.get("tools") or system:
             body["system"] = (system or []) + [{"type": "text", "text": note} for note in self.notes.wanted(engine)]
 

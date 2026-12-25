@@ -166,6 +166,11 @@ class _Collector(Collector):
             self.numbers.append((node, key))
 
 
+def _prompts(contents: list) -> set[str]:
+    return {part["text"] for message in contents if isinstance(message, dict) and message.get("role", "user") == "user"
+            for part in (message["parts"] if isinstance(message.get("parts"), list) else []) if isinstance(part, dict) and isinstance(part.get("text"), str)}
+
+
 def _join_attachments(results: list[dict]) -> None:
     """FunctionResponse.parts accepts blobs only. Keep checked text in the JSON result."""
     for result in results:
@@ -281,17 +286,16 @@ class Gemini(Format):
         for server, result in results:
             hide_windows(engine, result, server)
 
+        typed = _prompts(request["contents"])  # before the text of attached files joins it: a name in a file was not chosen by the user
         c.walk(body)
-        prompts = {part["text"] for message in request["contents"] if message.get("role", "user") == "user"
-                   for part in message.get("parts") or [] if isinstance(part.get("text"), str)}
-        c.documents.update(prompts)
+        c.documents.update(_prompts(request["contents"]))
         paths = any(next(path_stems(text), None) for text in c.documents)
         c.apply()
         c.settle()
         _join_attachments(c.attached)
 
         received.note()
-        contacts(engine, prompts)
+        contacts(engine, typed)
         key = "system_instruction" if "system_instruction" in request else "systemInstruction"
         if request.get("tools") or request.get(key):
             notes = self.notes.wanted(engine, paths and bool(request.get("tools")))

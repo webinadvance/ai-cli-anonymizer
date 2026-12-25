@@ -145,6 +145,24 @@ class ReplyTests(unittest.TestCase):
             self.assertEqual([e["type"] for e in events][-4:], ["response.output_text.done", "response.content_part.done", "response.output_item.done", "response.completed"])
             self.assertEqual(events[-1]["response"]["output"][0]["content"][0]["text"], whole)
 
+    def test_everything_a_person_reads_is_restored(self):
+        """The thoughts and refusals of the model showed placeholders."""
+        text = f"About {self.tag}."
+        for name, field, index in (("reasoning_summary_text", "text", "summary_index"), ("reasoning_text", "text", "content_index"), ("refusal", "refusal", "content_index")):
+            at = {"item_id": "x", "output_index": 0, index: 0}
+            events = self.feed(*({"type": f"response.{name}.delta", **at, "delta": text[i:i + 5]} for i in range(0, len(text), 5)), {"type": f"response.{name}.done", **at, field: text})
+            self.assertEqual("".join(e["delta"] for e in events if "delta" in e), f"About {NAME}.", name)
+            self.assertEqual(events[-1][field], f"About {NAME}.")
+        part = {"type": "summary_text", "text": text}
+        self.assertEqual(self.feed({"type": "response.reasoning_summary_part.done", "item_id": "x", "summary_index": 0, "part": dict(part)})[0]["part"]["text"], f"About {NAME}.")
+        thought = FORM.item({"type": "reasoning", "id": "r", "summary": [dict(part)], "encrypted_content": "gAAAAAB"}, self.engine, False)
+        self.assertEqual(thought["summary"][0]["text"], f"About {NAME}.")
+        body = request(user("go on"), thought)
+        codex_request(body, self.engine)
+        self.assertEqual([i["summary"][0]["text"] for i in body["input"] if i["type"] == "reasoning"], [text])  # as the model wrote it
+        no = FORM.item({"type": "message", "role": "assistant", "content": [{"type": "refusal", "refusal": text}]}, self.engine, True)
+        self.assertEqual(no["content"][0]["refusal"], f"About {NAME}.")
+
     def test_a_stream_that_ends_early_loses_nothing(self):
         events = self.feed({"type": "response.output_text.delta", "item_id": "m", "content_index": 0, "delta": "for PERSON_1a"})
         self.assertEqual("".join(e["delta"] for e in events), "for PERSON_1a")

@@ -33,6 +33,10 @@ PROTOCOL = Protocol(
     settings=_SETTINGS, schemas={"text"}, conversation={"input"},
     ids={(kind, key) for kind in _ITEMS for key in ("id", "call_id", "name", "namespace", "status", "phase", "execution", "author", "recipient")},
     sealed_keys={"encrypted_content"})
+# Parts of a reply that a person reads -> the field that holds the text.
+_SHOWN = {"output_text": "text", "refusal": "refusal", "summary_text": "text", "reasoning_text": "text"}
+# The same while they stream: response.<name>.delta and response.<name>.done
+_STREAMED = {"output_text": "text", "refusal": "refusal", "reasoning_summary_text": "text", "reasoning_text": "text"}
 _DATA = re.compile(r"data:([\w.+/-]{1,100})(?:;[\w=.-]{1,60})*;base64,(.*)", re.S)
 _CIPHER = re.compile(r"[\w+/=.:-]*", re.A)
 _OWN = re.compile(r"[a-z_]{1,40}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::\d{1,6})?")  # what the client says about itself: a word or a random number
@@ -188,6 +192,12 @@ def _file(part: dict) -> str:
     return "[file withheld by the local anonymizer: only PDFs and images sent with the request can be read]"
 
 
+def _prompts(items: list) -> set[str]:
+    contents = [i.get("content") for i in items if isinstance(i, dict) and i.get("type", "message") == "message" and i.get("role") == "user"]
+    return {t for c in contents for t in ([c] if isinstance(c, str) else [p.get("text") for p in (c if isinstance(c, list) else []) if isinstance(p, dict) and p.get("type") == "input_text"])
+            if isinstance(t, str)}
+
+
 def _results(items: list, tools) -> list[tuple[str | None, dict]]:
     """(MCP server or None, item) for the result of every tool."""
     items = [i for i in items if isinstance(i, dict)]
@@ -220,18 +230,20 @@ class _Stream:
     def feed(self, event: dict) -> list[dict]:
         kind = event.get("type")
         place = event.get("item_id") or event.get("output_index")
-        if kind == "response.output_text.delta":
-            key = (place, event.get("content_index"))
+        name, _, step = str(kind).removeprefix("response.").rpartition(".")
+        key = (place, name, event.get("content_index"), event.get("summary_index"))
+        if name in _STREAMED and step == "delta":
             text = self.tails.pop(key, ("", None))[0] + event["delta"]
             cut = split_safe(text)
             if cut < len(text):
                 self.tails[key] = text[cut:], event
-            return self._shown(text[:cut], event)
-        if kind == "response.output_text.done":
-            out = self._flush((place, event.get("content_index")))
-            event["text"] = self._text(event["text"])
+            return self._shown(text[:cut], event, name)
+        if name in _STREAMED and step == "done":
+            out = self._flush(key)
+            field = _STREAMED[name]
+            event[field] = self._text(event[field], name)
             return [*out, event]
-        if kind == "response.content_part.done":
+        if kind in ("response.content_part.done", "response.reasoning_summary_part.done"):
             self._part(event.get("part"))
             return [event]
         if kind in ("response.function_call_arguments.delta", "response.custom_tool_call_input.delta"):
@@ -265,17 +277,17 @@ class _Stream:
 
     def _flush(self, key) -> list[dict]:
         text, event = self.tails.pop(key, ("", None))
-        return self._shown(text, event)
+        return self._shown(text, event, key[1])
 
-    def _shown(self, text: str, event) -> list[dict]:
-        return [{**event, "delta": self._text(text)}] if text else []
+    def _shown(self, text: str, event, name: str) -> list[dict]:
+        return [{**event, "delta": self._text(text, name)}] if text else []
 
-    def _text(self, text: str) -> str:
-        return self.engine.restore(text, quote=in_json if self.as_json else None)
+    def _text(self, text: str, name: str) -> str:
+        return self.engine.restore(text, quote=in_json if self.as_json and name == "output_text" else None)
 
     def _part(self, part) -> None:
-        if isinstance(part, dict) and part.get("type") == "output_text":
-            part["text"] = self._text(part["text"])
+        if isinstance(part, dict) and (field := _SHOWN.get(part.get("type"))):
+            part[field] = self._text(part[field], part["type"])
 
 
 class Responses(Format):
@@ -295,14 +307,10 @@ class Responses(Format):
         for server, item in results:
             _hide_windows(engine, item, server)
 
+        typed = _prompts(items)  # before the text of attached files joins it: a name in a file was not chosen by the user
         for item in items:
             c.item(item)
-        prompts = set()
-        for item in items:
-            if item["type"] == "message" and item.get("role") == "user":
-                content = item.get("content") or []
-                prompts.update([content] if isinstance(content, str) else [p["text"] for p in content if p.get("type") == "input_text"])
-        c.documents.update(prompts)
+        c.documents.update(_prompts(items))
         if body.get("tools"):
             body["tools"] = c.tools(body["tools"])
         if isinstance(body.get("client_metadata"), dict):  # one of them lists the folders of the project
@@ -313,7 +321,7 @@ class Responses(Format):
         c.finish()
 
         received.note()
-        contacts(engine, prompts)
+        contacts(engine, typed)
         if body.get("tools") or body.get("instructions") or any(i["type"] == "additional_tools" for i in items):
             # After the instructions of the client, before the conversation: always the same place, so the provider can reuse its cache.
             at = next((n for n, i in enumerate(items) if i["type"] != "additional_tools" and i.get("role") not in ("developer", "system")), len(items))
@@ -339,12 +347,12 @@ class Responses(Format):
     def item(self, item: dict, engine, as_json: bool) -> dict:
         """One complete item of a reply with its real values."""
         kind = item.get("type")
-        if kind == "message":
-            for part in item.get("content") or []:
-                if part.get("type") == "output_text":
-                    raw = part["text"]
-                    part["text"] = engine.restore(raw, quote=in_json if as_json else None)
-                    engine.remember_reply(part["text"], raw)
+        if kind in ("message", "reasoning"):
+            for part in [*(item.get("content") or []), *(item.get("summary") or [])]:
+                if field := _SHOWN.get(part.get("type")):
+                    raw = part[field]
+                    part[field] = engine.restore(raw, quote=in_json if as_json and part["type"] == "output_text" else None)
+                    engine.remember_reply(part[field], raw)
         elif kind in CALLS:
             if (args := _arguments(item)) is not None:
                 _put(item, self.tools.restore(engine, full_name(item), args))
