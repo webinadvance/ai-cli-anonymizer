@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Protocol as Interface, final
 
 from .. import WINDOWS, gmail
-from ..check import PLAIN, RANDOM, Blocked, refuse_private, verify
+from ..check import PLAIN, RANDOM, UUID, Blocked, refuse_private, verify
 from ..collect import texts
 from ..engine import Engine
 from ..policy import PLACEHOLDER
@@ -102,7 +102,8 @@ class Format(ABC):
         verify(body, engine, self.protocol, self.notes.all(), images)
         for box, key, value in kept:
             refuse_private(key, engine)
-            refuse_private(value, engine, numbers=False)
+            # The same UUID can stand in the instructions of the client, where a model may take it for a secret.
+            refuse_private(UUID.sub("", value), engine, numbers=False)
             box[key] = value
         return counts or {}
 

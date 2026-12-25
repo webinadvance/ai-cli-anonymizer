@@ -60,7 +60,8 @@ _CODE_WORD = re.compile(r"[\w.:/+-]{0,200}", re.A)
 _BASE64 = re.compile(r"[A-Za-z0-9+/=_\s-]*")
 
 # What a client makes up by itself: whole numbers and UUIDs, after at most one word, such as agent/1766/2.
-_NUMBER = r"(?:-?\d{1,20}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"
+UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_NUMBER = rf"(?:-?\d{{1,20}}|{UUID.pattern})"
 RANDOM = re.compile(rf"(?:[a-z_]{{1,20}}/)?{_NUMBER}(?:/{_NUMBER})*(?:-\d{{1,6}})?")
 
 

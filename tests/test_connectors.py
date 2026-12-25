@@ -7,6 +7,7 @@ from pathlib import Path
 from bench.through import agy_request, anonymize_request, codex_request
 from zytto import WINDOWS, adapters, formats, restore
 from zytto.adapters import agy, codex
+from zytto.check import ResidualData
 from zytto.engine import Engine
 from zytto.spans import Span
 from bench import corpus
@@ -132,6 +133,21 @@ class ConnectorTests(unittest.TestCase):
             engine.hide_always({"Elena Bertolazzi": "PERSON"})
             agy_request(body, engine)
             self.assertNotIn(value, str(body))
+
+    def test_a_model_takes_the_number_of_the_session_for_a_secret(self):
+        """It stands in the instructions of agy too. Every request of the session was refused."""
+        session = "3f2b8c1e-5d47-4a6b-9c0d-7e1f2a3b4c5d"
+        for known, goes in ((session, True), (session[:13], True), ("3475550182", False)):
+            engine = Engine([], b"k" * 32)
+            engine.secrets.add(known)
+            body = {"requestId": f"agent/{session}/3475550182/1", "request": {"contents": [{"role": "user", "parts": [{"text": f"logs are in {known}"}]}]}}
+            if goes:
+                agy_request(body, engine)
+                self.assertEqual(body["requestId"], f"agent/{session}/3475550182/1")
+                self.assertNotIn(known, str(body["request"]))
+            else:
+                with self.assertRaises(ResidualData):
+                    agy_request(body, engine)
 
     def test_every_client_is_tested_here(self):
         self.assertEqual(set(THROUGH), set(adapters.names()), "a new adapter needs a function here that sends a text through it")
