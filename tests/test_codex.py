@@ -252,14 +252,69 @@ class ClientTests(unittest.TestCase):
         self.assertIsNone(ADAPTER.headers.fullmatch("x-codex-turn-metadata"))
         self.assertIsNone(ADAPTER.headers.fullmatch(KEY_HEADER))
 
+    def test_an_old_version_says_what_to_do(self):
+        for said, fits in (("codex-cli 0.155.0", False), ("codex-cli 0.160.0", True), ("codex-cli 0.181.0-alpha.22", True), ("codex-cli 1.0.0", True), ("?", True)):
+            with mock.patch("subprocess.run", return_value=mock.Mock(stdout=said.encode())):
+                if fits:
+                    codex._recent("codex")
+                else:
+                    with self.assertRaisesRegex(SystemExit, "0.155.0 is too old"):
+                        codex._recent("codex")
+
+    def test_the_server_of_the_account(self):
+        check, model = ADAPTER.route("GET", "/backend-api/wham/accounts/check"), ADAPTER.route("POST", "/v1/responses")
+        entry = lambda name, server, region="NO_CONSTRAINT": {"id": name, "workspace_backend_origin": server, "account_routing_override": region}
+        answer = {"account_ordering": ["free"], "accounts": [entry("free", "NO_CONSTRAINT"), entry("bound", "https://eu.chatgpt.com", "us"), entry("odd", "http://elsewhere.test"), {"id": "none"}]}
+        adapter = codex.Codex()
+        shown = json.loads(adapter.answered(check, json.dumps(answer).encode()))
+        # Codex stops if the first is left as it is: it would take the http address of the proxy.
+        self.assertEqual([a.get("workspace_backend_origin") for a in shown["accounts"]], ["https://chatgpt.com", "https://eu.chatgpt.com", "http://elsewhere.test", None])
+        for account, url, region in (("free", "https://chatgpt.com", None), ("bound", "https://eu.chatgpt.com", "us"), ("odd", "https://chatgpt.com", None), ("new", "https://chatgpt.com", None)):
+            headers = {"ChatGPT-Account-ID": account}
+            self.assertEqual(adapter.address(model, headers), f"{url}/backend-api/codex/responses", account)
+            self.assertEqual(headers.get(codex.REGION), region)
+            self.assertEqual(adapter.address(check, {"ChatGPT-Account-ID": account}), check.url)
+        for raw in (b"", b"[]", b"no", b'{"accounts": 1}', b'{"accounts": [1]}'):
+            self.assertEqual(adapter.answered(check, raw), raw)
+        self.assertEqual(adapter.answered(ADAPTER.route("GET", "/backend-api/wham/usage"), b'{"accounts": []}'), b'{"accounts": []}')
+
 
 class ProxyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_stream_that_does_not_say_so(self):
+        """As ChatGPT answers. The names must be put back all the same."""
+        e = engine()
+        body = request(user(NAME))
+        ADAPTER.format.anonymize(body, e, False)
+        tag = next(t for t in e.by_tag if t.startswith("PERSON"))
+
+        async def provider(request):
+            out = web.StreamResponse()
+            await out.prepare(request)
+            for event in ({"type": "response.output_item.done", "output_index": 0, "item": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": f"Hi {tag}", "annotations": []}]}},
+                          {"type": "response.completed", "response": {"id": "r", "output": []}}):
+                await out.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+            return out
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", provider)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        with mock.patch.multiple(type(ADAPTER), upstream=f"http://127.0.0.1:{runner.addresses[0][1]}"):
+            proxy = Proxy(e, ADAPTER)
+            base = await proxy.start()
+            self.addAsyncCleanup(proxy.stop)
+            async with aiohttp.ClientSession() as http, http.post(f"{base}/v1/responses", json=request(user(NAME)), headers={"Accept": "text/event-stream"}) as r:
+                text = await r.text()
+        self.assertIn(NAME, text)
+        self.assertNotIn(tag, text)
+
     async def test_the_key_of_the_session(self):
         seen = []
 
         async def provider(request):
             seen.append((request.path, dict(request.headers), await request.text()))
-            return web.json_response({"output": []})
+            return web.json_response({"accounts": [{"id": "x", "workspace_backend_origin": "NO_CONSTRAINT", "account_routing_override": "NO_CONSTRAINT"}]} if request.method == "GET" else {"output": []})
         app = web.Application()
         app.router.add_route("*", "/{path:.*}", provider)
         runner = web.AppRunner(app)
@@ -282,7 +337,8 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await status("POST", "/header/v1/responses", **{KEY_HEADER: "wrong\u00e9"}), 404)
                 self.assertEqual(seen, [])
                 self.assertEqual(await status("POST", "/header/v1/responses", **{KEY_HEADER: key, "x-codex-turn-metadata": NAME}), 200)
-                self.assertEqual(await status("GET", "/open/backend-api/wham/accounts/check", Authorization="Bearer x"), 200)
+                async with http.get(f"{root}/open/backend-api/wham/accounts/check", headers={"Authorization": "Bearer x"}) as r:
+                    self.assertEqual((await r.json())["accounts"][0]["workspace_backend_origin"], "https://chatgpt.com")
         self.assertEqual([p for p, _, _ in seen], ["/responses", "/backend-api/wham/accounts/check"])
         self.assertNotIn("Elena", str(seen))
         self.assertNotIn(key, str(seen))

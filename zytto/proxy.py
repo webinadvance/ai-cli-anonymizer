@@ -175,10 +175,13 @@ class Proxy:
                     self.log(path=route.name, **route.diagnose(json.loads(raw)))
                 except (ValueError, TypeError, AttributeError):
                     self.log(path=route.name, failed="diagnosis")
+            if up.status == 200:
+                raw = self.adapter.answered(route, raw)
             return web.Response(status=up.status, headers=headers, body=raw)
         # The reply as the provider wrote it, placeholders included.
         with (target.with_suffix(".reply.txt").open("w", buffering=1, encoding="utf-8", errors="backslashreplace", newline="\n") if target else nullcontext()) as copy:
-            if up.content_type == "text/event-stream":
+            # ChatGPT does not say what it sends, and aiohttp then calls it octet-stream. The client knows what it asked for.
+            if up.content_type == "text/event-stream" or up.content_type == "application/octet-stream" and "text/event-stream" in request.headers.get("Accept", ""):
                 return await self.stream(request, route.format, up, headers, as_json, copy)
             raw = await up.read()
             try:

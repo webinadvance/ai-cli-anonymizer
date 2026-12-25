@@ -70,6 +70,10 @@ class Adapter(ABC):
         """The address of the provider for this call. Another one than route.url only if the kind of account decides, which the headers tell."""
         return route.url
 
+    def answered(self, route: Route, raw: bytes) -> bytes:
+        """The answer to a call without a conversation, as the client gets it. Only for a client that would not work behind a local address otherwise."""
+        return raw
+
     @final
     def harmless(self, route: Route, body: dict, engine: Engine) -> None:
         """Checks a call without a conversation: nothing is masked there, so anything private refuses it."""

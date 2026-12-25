@@ -1,8 +1,9 @@
 """One real session of Claude Code, Antigravity CLI or Codex CLI through the anonymizer with an invented provider on this computer: no account, no cost.
 
-    uv run python -m bench.offline [claude | agy | agy-key | codex | codex-key] [--review]
+    uv run python -m bench.offline [claude | agy | agy-key | codex | codex-key] [--review] [--screen]
 agy uses an invented Google account, agy-key an invented Gemini API key. codex and codex-key do the same with ChatGPT and OpenAI. With --review the review windows open and are
 answered with real keys (hide everything, save), which needs sudo on Linux and macOS.
+With --screen Codex starts as a person starts it, in a terminal, and not with exec. On Windows that needs `uv run --with pywinpty`.
 The provider asks to read two files, then has a name written by every shell the client offers, then replies with it.
 """
 import asyncio
@@ -152,7 +153,7 @@ def openai_events(body):
 
 
 WORKSPACE = {"account_ordering": ["invented"], "accounts": [{
-    "id": "invented", "structure": "personal", "workspace_backend_origin": "https://chatgpt.com", "account_routing_override": "NO_CONSTRAINT"}]}
+    "id": "invented", "structure": "personal", "workspace_backend_origin": "NO_CONSTRAINT", "account_routing_override": "NO_CONSTRAINT"}]}
 
 
 async def reply(request):
@@ -177,7 +178,8 @@ async def reply(request):
         return web.json_response(ACCOUNT.get(action, {"input_tokens": 1} if "count" in request.path else {"data": []}))
     if not stream:
         return web.json_response(whole)
-    out = web.StreamResponse(headers={"content-type": "text/event-stream"})
+    # ChatGPT does not say that it is a stream.
+    out = web.StreamResponse(headers={} if request.path.startswith("/chatgpt/") else {"content-type": "text/event-stream"})
     await out.prepare(request)
     for e in events:
         await out.write((f"event: {e['type']}\n" if "type" in e else "").encode() + f"data: {json.dumps(e)}\r\n\r\n".encode())
@@ -185,6 +187,55 @@ async def reply(request):
 
 
 PATHS = []  # where the requests of Codex arrived
+# What Codex asks a terminal at the start, and what one says.
+TERMINAL = {"\x1b[6n": "\x1b[1;1R", "\x1b[c": "\x1b[?62;c", "\x1b[?u": "\x1b[?0u"}
+
+
+def on_screen(command, folder, env, seconds=300):
+    """The client in a terminal of its own. Returns what it showed, without colors and movements."""
+    shown, over = [], threading.Event()
+    if WINDOWS:
+        import winpty
+        process = winpty.PtyProcess.spawn(command, cwd=str(folder), env=env, dimensions=(50, 160))
+        read, write, stop = lambda: process.read(65536), process.write, lambda: process.terminate(force=True)
+    else:
+        import fcntl
+        import pty
+        import struct
+        import termios
+        main, side = pty.openpty()
+        fcntl.ioctl(side, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 160, 0, 0))
+        process = subprocess.Popen(command, cwd=folder, env=env, stdin=side, stdout=side, stderr=side, start_new_session=True,
+                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        os.close(side)
+        read, write, stop = lambda: os.read(main, 65536).decode("utf-8", "replace"), lambda text: os.write(main, text.encode()), process.kill
+
+    def listen():
+        try:
+            while text := read():
+                shown.append(text)
+                if not WINDOWS:  # its console answers by itself
+                    for question, answer in TERMINAL.items():
+                        for _ in range(text.count(question)):
+                            write(answer)
+        except (OSError, EOFError):
+            pass
+        over.set()
+    threading.Thread(target=listen, daemon=True).start()
+    plain = lambda: re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b.", " ", "".join(shown))
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not over.wait(1):
+        if re.search(r"Shells: [\w ]+\.", plain()):
+            for _ in range(6):  # Ctrl-C until it is closed
+                over.wait(2)
+                try:
+                    write("\x03")
+                except (OSError, EOFError):
+                    break
+            break
+    if not over.wait(5):
+        stop()
+    return plain()
 
 
 def provider(seen):
@@ -214,7 +265,7 @@ def answer(done, windows):
             print("No window answered:", str(e)[:200])
 
 
-def prepare(client, home, env):
+def prepare(client, home, env, screen=None):
     """An invented sign-in. Returns the arguments of the client."""
     prompt = "Read nota.txt and text.pdf & save the client's name"
     if client == "claude":
@@ -234,6 +285,9 @@ def prepare(client, home, env):
             "auth_mode": "chatgpt", "OPENAI_API_KEY": None, "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "tokens": {"id_token": token, "access_token": token, "refresh_token": "invented", "account_id": "invented"}}
         (folder / "auth.json").write_text(json.dumps(login), encoding="utf-8")
+        if screen:  # the folder, so that it does not ask whether to trust it
+            (folder / "config.toml").write_text(f'[projects.{json.dumps(str(screen))}]\ntrust_level = "trusted"\n', encoding="utf-8")
+            return ["codex", "--no-alt-screen", "--dangerously-bypass-approvals-and-sandbox", prompt]
         return ["codex", "exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", prompt]
     folder = home / ".gemini/antigravity-cli"
     folder.mkdir(parents=True)
@@ -249,8 +303,12 @@ def prepare(client, home, env):
 
 
 def main():
-    review = "--review" in sys.argv
+    review, screen = "--review" in sys.argv, "--screen" in sys.argv
+    if unknown := {a for a in sys.argv[1:] if a.startswith("-")} - {"--review", "--screen"}:
+        sys.exit(f"unknown option: {' '.join(unknown)}")
     client = next((a for a in sys.argv[1:] if not a.startswith("-")), "claude")
+    if screen and not client.startswith("codex"):
+        sys.exit("--screen is only for codex and codex-key")
     seen, windows, done = [], [], threading.Event()
     if review:
         threading.Thread(target=answer, args=(done, windows), daemon=True).start()
@@ -276,10 +334,13 @@ def main():
         shutil.copy(HERE / "pdf/text.pdf", folder)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "GEMINI", "AGY", "CODEX", "OPENAI"))}
         env |= {"ZYTTO_NO_UPDATE_CHECK": "1", "XDG_DATA_HOME": str(state), "PYTHONPATH": str(HERE.parent)}
-        name, *args = prepare(client, home, env)
+        name, *args = prepare(client, home, env, folder if screen else None)
         try:
-            r = subprocess.run([sys.executable, "-c", LAUNCH, url, name, *([] if review else ["--no-review"]), *args],
-                               cwd=folder, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=400, stdin=subprocess.DEVNULL)
+            command = [sys.executable, "-c", LAUNCH, url, name, *([] if review else ["--no-review"]), *args]
+            if screen:
+                r = subprocess.CompletedProcess(command, 0, on_screen(command, folder, env | {"TERM": "xterm-256color"}), "")
+            else:
+                r = subprocess.run(command, cwd=folder, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=400, stdin=subprocess.DEVNULL)
         finally:
             done.set()
             if WINDOWS:
@@ -291,7 +352,7 @@ def main():
         shutil.rmtree(top, ignore_errors=True)
     sent = "\n".join(seen)
     print(client, r.stderr.strip(), r.stdout.strip(), sep="\n")
-    shells = (re.search(r"Shells: (.*)\.", r.stdout) or [0, ""])[1].split()
+    shells = (re.search(r"Shells: ([\w ]+)\.", r.stdout) or [0, ""])[1].split()
     leaks = [m for w in PRIVATE for m in list(re.finditer(rf"(?<!\w){re.escape(w)}(?!\w)", sent, re.I))[:3]]
     checks = {
         "the reply holds the real name": NAME in r.stdout,

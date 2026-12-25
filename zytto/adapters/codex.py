@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import Adapter, Route
 from .. import MACOS, WINDOWS
@@ -40,8 +41,12 @@ OUTSIDE = {"cloud", "cloud-tasks", "remote-control", "app-server", "exec-server"
 ALONE = {"login", "logout", "update", "doctor", "plugin", "mcp", "features", "completion"}
 WITH_VALUE = {"-c", "--config", "-m", "--model", "-C", "--cd", "-i", "--image", "-s", "--sandbox", "-a", "--ask-for-approval", "--add-dir", "--color", "-o",
               "--output-last-message", "--output-schema", "--service-tier", "--approvals-reviewer"}
+OLDEST = (0, 160)  # the first that can be told not to use its shared server
 DEAD = "http://127.0.0.1:1"
-ACCOUNT = {"/backend-api/wham/accounts/check", "/backend-api/wham/usage"}  # Codex does not start without the first. The second is what /status shows
+CHECK = "/backend-api/wham/accounts/check"
+ACCOUNT = {CHECK, "/backend-api/wham/usage"}  # Codex does not start without the first. The second is what /status shows
+ANY = "NO_CONSTRAINT"  # the account may use the common server
+REGION = "x-openai-account-routing-override"
 
 
 class CodexTools(Tools):
@@ -64,6 +69,15 @@ class CodexTools(Tools):
 
 def _toml(value) -> str:
     return json.dumps(value)  # strings, true and false are the same in TOML
+
+
+def _recent(binary: str) -> None:
+    try:
+        said = subprocess.run([binary, "--version"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return  # what comes next fails too, and says why
+    if (m := re.search(r"(\d+)\.(\d+)\.\d+", said)) and (int(m[1]), int(m[2])) < OLDEST:
+        raise SystemExit(f"[zytto] Codex {m[0]} is too old. Run codex update, or install {OLDEST[0]}.{OLDEST[1]} or newer the way you installed it")
 
 
 def _catalog(binary: str, folder: Path) -> Path:
@@ -99,6 +113,10 @@ class Codex(Adapter):
     upstream = "https://api.openai.com/v1"
     chatgpt = "https://chatgpt.com/backend-api/codex"
     format = Responses(Notes(NOTE), CodexTools(TOOLS))
+
+    def __init__(self):
+        self.places: dict[str, tuple[str, str]] = {}  # account -> the server and the region that OpenAI wants for it
+
     # Not x-codex-turn-metadata: it lists the folders of the project.
     headers = re.compile(r"(?i)authorization|chatgpt-account-id|openai-(?:beta|organization|project)|originator|user-agent|accept|content-type|version|"
                          r"session[-_]id|thread[-_]id|x-client-request-id|x-openai-(?:fedramp|account-routing-override|internal-codex-residency)|x-openai-internal-codex-responses-lite|"
@@ -141,6 +159,7 @@ class Codex(Adapter):
     def command(self, binary, args, url, folder, gmail=False):
         if WINDOWS and not binary.lower().endswith(".exe"):
             raise SystemExit(f"[zytto] codex.exe was not found beside {binary}. Install Codex again")
+        _recent(binary)
         # Arguments are visible to every user of the computer, so the key of the proxy goes through the environment.
         base, _, key = url.rpartition("/")
         provider = {"name": "Zytto", "base_url": f"{base}/header/v1", "wire_api": "responses", "requires_openai_auth": True, "supports_websockets": False,
@@ -168,8 +187,32 @@ class Codex(Adapter):
         return None
 
     def address(self, route, headers):
-        chatgpt = any(k.lower() == "chatgpt-account-id" for k in headers)
-        return route.url.replace(self.upstream, self.chatgpt, 1) if chatgpt else route.url
+        account = next((v for k, v in headers.items() if k.lower() == "chatgpt-account-id"), None)
+        if account is None or not route.format:
+            return route.url
+        # Codex does this itself only for the provider called OpenAI, not for the one of this session.
+        server, region = self.places.get(account, (ANY, ANY))
+        if region != ANY:
+            headers[REGION] = region
+        url = route.url.replace(self.upstream, self.chatgpt, 1)
+        return url if server == ANY else server + urlsplit(url).path
+
+    def answered(self, route, raw):
+        """An account that may use any server gets the address of this proxy from Codex, which then stops: it wants https there.
+        So the common server is named. Codex only shows it: the requests go to the provider of the session."""
+        if not route.url.endswith(CHECK):
+            return raw
+        try:
+            answer = json.loads(raw)
+            for entry in answer["accounts"]:
+                server, region = entry.get("workspace_backend_origin"), entry.get("account_routing_override")
+                if server == ANY:
+                    entry["workspace_backend_origin"] = "https://chatgpt.com"
+                if isinstance(server, str) and isinstance(region, str) and (server == ANY or re.fullmatch(r"https://[A-Za-z0-9.-]+(?::\d+)?", server)) and re.fullmatch(r"\w+", region):
+                    self.places[entry["id"]] = server, region
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return raw  # Codex says what is wrong with it
+        return json.dumps(answer).encode()
 
 
 ADAPTER = Codex()

@@ -55,6 +55,11 @@ jobs:
       - name: A whole session of Codex with an OpenAI API key
         if: ${{ !cancelled() }}
         run: uv run --no-sync python -m bench.offline codex-key
+      - name: Codex on its screen, as a person starts it
+        if: ${{ !cancelled() }}
+        run: |
+          uv run --no-sync ${{ runner.os == 'Windows' && '--with pywinpty==3.1.2' || '' }} python -m bench.offline codex --screen
+          uv run --no-sync ${{ runner.os == 'Windows' && '--with pywinpty==3.1.2' || '' }} python -m bench.offline codex-key --screen
       - name: Whole sessions with the review windows
         if: ${{ !cancelled() }}
         run: |

@@ -111,7 +111,7 @@ zytto clear                       # --yes doesn't ask
 
 Close your sessions before. The models stay, and so does the history that the clients keep themselves, which can hold real values.
 
-**Codex is new and experimental**: it is tested with the real Codex and an invented provider, not yet with OpenAI's servers. Start with invented data, and [tell us](https://github.com/webinadvance/zytto/issues) what breaks.
+**Codex is new and experimental**: it needs Codex 0.160 or newer, and is tested with a ChatGPT account so far. Start with invented data, and [tell us](https://github.com/webinadvance/zytto/issues) what breaks.
 
 All clients work as usual, except for [a few features](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
 
