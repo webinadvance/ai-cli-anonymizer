@@ -35,7 +35,7 @@ pip install zytto --extra-index-url https://download.pytorch.org/whl/cpu
 | Install the latest code instead | `uv tool install git+https://github.com/webinadvance/zytto`, needs Git |
 | Uninstall | `uv tool uninstall zytto`, or `pip uninstall zytto` |
 | Delete the models | Delete the folder `zytto/models` in the data folder |
-| Delete saved choices and logs | Delete the folder `zytto/state` in the data folder |
+| Delete the key, saved choices, cache and logs | `zytto clear` |
 
 The data folder is `~/.local/share` on Linux and macOS and `%LOCALAPPDATA%` on Windows. `XDG_DATA_HOME` overrides it.
 
@@ -59,6 +59,7 @@ zytto forget
 - `--zytto-strict` adds date, partial name and location masking with review. `--zytto-preview` opens the final JSON for each model request, including token counts. Press q to exit the pager, then type SEND to approve.
 - `--zytto-scan=FOLDER` reviews files before starting. Use `zytto scan --all FOLDER` to revisit decisions. It reads `.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.html`, `.xml`, `.yaml`, `.log`, `.eml`, `.docx`, `.odt`, PDFs and common images, up to 100 MB each and 100 pages for a PDF. Office files with pictures or embedded objects and emails with attachments cannot be checked this way, and `--zytto-scan` does not start a session while a file of these kinds cannot be read. Other kinds in the folder, such as `.xlsx`, are listed as not checked and do not stop the session, unless there is nothing else to check. It **skips hidden files and folders such as `.env` without a word**. Source code is not scanned in advance, only when the client reads it. OCR and text extraction can omit content.
 - `zytto forget` removes one exact choice. `zytto forget --all` resets decisions. Both reset scan history. Restart active sessions to reload choices.
+- `zytto clear` deletes everything Zytto has saved: the key of the placeholders, saved choices, scan history, the detection cache, all logs and temporary files left by a crash. It lists them and asks first, `--yes` skips the question. It refuses while a session or scan of this version is running, so close sessions of older versions yourself. The models stay. The next session makes a new key, so the same value gets another placeholder, and a placeholder left in a file can no longer be matched to its value. It cannot be undone. It does not touch the history that Claude Code and agy keep themselves, which can hold real values, or backups.
 - Claude's `--zytto-images` sends unchecked originals. It cannot be combined with strict mode or desktop typing.
 
 ## What changes in a session

@@ -73,6 +73,25 @@ def exclusive(path: Path):
             msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def hold(path: Path):
+    """The open file, locked until it is closed or this process ends, or None if somebody else holds it."""
+    file = open(path, "a+b")
+    try:
+        if WINDOWS:
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        file.close()
+        if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.EDEADLK):
+            return None
+        raise
+    return file
+
+
 def replace(part, path) -> None:
     """Windows refuses while another session reads the old file."""
     for _ in range(100 if WINDOWS else 0):

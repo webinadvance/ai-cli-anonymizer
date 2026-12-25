@@ -21,6 +21,8 @@ zytto setup [--documents | --no-documents | --ocr-only]
                    --ocr-only: only what the unit tests need, without the models
 zytto update       Install the newest version. Sessions only tell you when there is one (ZYTTO_NO_UPDATE_CHECK=1 turns that off).
 zytto forget [--all]: remove one saved decision interactively or reset all decisions
+zytto clear [--yes]  Delete everything saved on this computer: key, choices, scan history, cache, logs and leftover
+                   temporary files. Asks first. The models stay.
 zytto watch [--history] [--clear]  Show complete logged model bodies, including repeated content.
 zytto scan [--all] [FOLDER or FILES]: only the check; the choices apply to every later session
 """
@@ -40,6 +42,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from . import MODELS, STATE, WINDOWS, adapters, adopt_old_data, system
+from .clear import running
 from .engine import Engine, SpanCache, load_key
 
 REMOTE_FLAGS = {"--cloud", "--remote", "--teleport", "--remote-control", "--rc", "--environment"}
@@ -72,8 +75,9 @@ def load_engine() -> tuple[Engine, bytes]:
 
 def _scan(args: list[str]) -> int:
     from . import scan
-    engine, key = load_engine()
-    return scan.main(args, engine, key, say)
+    with running(STATE):
+        engine, key = load_engine()
+        return scan.main(args, engine, key, say)
 
 
 # Everything but a session. Imported only when used: a session must start fast.
@@ -81,6 +85,7 @@ COMMANDS = {
     "setup": lambda args: import_module(".setup", __package__).main(args),
     "update": lambda args: import_module(".update", __package__).main(args),
     "watch": lambda args: import_module(".watch", __package__).main(args),
+    "clear": lambda args: import_module(".clear", __package__).main(args),
     "forget": lambda args: import_module(".scan", __package__).forget(args),
     "scan": _scan,
     "pick": lambda args: import_module(".scan", __package__).answer_window(Path(args[0])),  # the review window
@@ -241,7 +246,8 @@ def main() -> int:
     adapter.check(rest, env, options)
     binary = program(adapter, rest)
     check_options(options, adapter)
-    return session(adapter, binary, rest, options, to_scan, env)
+    with running(STATE):
+        return session(adapter, binary, rest, options, to_scan, env)
 
 
 def run() -> None:

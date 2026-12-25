@@ -19,7 +19,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from . import STATE, WINDOWS, system
+from . import STATE, system
 
 from .policy import PLACEHOLDER
 
@@ -66,21 +66,7 @@ def show_request(path):
 
 def _hold(folder):
     """An open file that marks the log of a running session, or None if another session holds it. The system frees it when that ends."""
-    file = open(folder / IN_USE, "a+b")
-    try:
-        if WINDOWS:
-            import msvcrt
-            file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError as e:
-        file.close()
-        if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.EDEADLK):
-            return None
-        raise
-    return file
+    return system.hold(folder / IN_USE)
 
 
 def _delete_ended(folder) -> bool:

@@ -169,6 +169,7 @@ They work with `zytto claude` and `zytto agy`, before or after the options of th
 | `zytto update` | Installs the newest version |
 | `zytto scan ./documents` | Only picks what to hide, for every later session |
 | `zytto forget` | Removes a saved choice |
+| `zytto clear` | Deletes everything Zytto saved on your computer: key, choices, cache and logs |
 | `zytto setup --documents` | Adds PDFs and images later |
 
 More in the [guide](https://github.com/webinadvance/zytto/blob/main/GUIDE.md), including [pip and unattended installs](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#install).
