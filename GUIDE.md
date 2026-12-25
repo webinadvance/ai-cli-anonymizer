@@ -191,7 +191,7 @@ zytto config notes off
 - **An allowed server really gets these values.** If it is online they leave your computer, as they would without Zytto.
 - **Sending and deleting** is up to your client, which asks before it uses a tool of a server unless you told it not to.
 - A choice belongs to one server at one address. If the address or the command changes, or a project brings another server of the same name, it starts with placeholders again. It counts from the next session.
-- agy and Codex are cut off from the internet in a session. They still reach the online servers you set up, but never the AI provider itself. If one says that your sign-in has expired, sign in again outside Zytto, such as with `codex mcp login`. In agy, a server that runs on your computer and needs the internet itself still fails.
+- agy and Codex are cut off from the internet in a session. They still reach the online servers you set up, but never the AI provider itself. If one says that your sign-in has expired, sign in again outside Zytto, such as with `codex mcp login`. In agy, a server that runs on your computer and needs the internet itself still fails. Whole sessions with MCP servers are tested in Claude Code and Codex. For agy only the parts are, so tell us if a server does not work there.
 - **Connectors added on claude.ai are off.** They run at Anthropic, which would read everything before it is masked. The same service usually works if you add its own server to the client.
 
 **Gmail** has a server of its own by Google. It needs an OAuth client of yours, which [Google explains](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server). In Claude Code, with the redirect address `http://localhost:8765/callback`:

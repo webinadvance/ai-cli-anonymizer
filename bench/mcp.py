@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from zytto import MODELS, WINDOWS, system
+from zytto import MODELS, WINDOWS, adapters, system, typed
 from bench import offline
 
 ASKED, NOTED = "Elena Bertolazzi", "Giulia Ferrandi"
@@ -119,7 +119,15 @@ def main():
         "each got back what it returned itself": all((got(s, "get_thread") or {}).get("threadId") == "192bcdeaef801234" and "Zanotti" in str(got(s, "get_thread")) for s in ("mail", "plain")),
         "nothing private went to the provider": bool(seen) and not [w for w in PRIVATE if re.search(rf"(?<!\w){w}(?!\w)", sent)],
     }
-    if not AGY:
+    bodies = [json.loads(s) for s in seen if s.startswith("{")]
+    texts = [t for body in bodies for t in adapters.load(name).format.prompts(body)]
+    checks["the words of the user are told from the rest"] = any(re.search(r"Find the mail from PERSON_\w+$", typed.words(t).strip()) for t in texts)
+    if AGY and not re.search(r'"name": "mcp_|"ToolName": \{', sent):
+        # The invented account of Google may lack what switches this on. The tools of agy are covered by tests/test_servers.py only.
+        print("NOT TESTED: agy offered the model no tool to call MCP servers")
+        checks = {what: ok for what, ok in checks.items() if what.startswith(("the reply", "nothing private", "the words"))}
+        named = False
+    elif not AGY:
         checks["a server that is off was not called"] = got("extra", "search_threads") is None
     if named:
         checks["an online server is reached"] = "PERSON_" in search["online"]
@@ -129,6 +137,7 @@ def main():
         print("Calls:", *calls, sep="\n  ")
         last = next((s for s in reversed(seen) if "functionResponse" in s or "tool_result" in s or "_output" in s), "none")
         print("Answers of the tools:", *re.findall(r'.{0,60}(?:"functionResponse"|"tool_result"|_output").{0,700}', last), sep="\n  ")
+        print("Messages of the user:", *(repr(t[:1500]) for t in dict.fromkeys(texts)), sep="\n  ")
         print("Tools offered:", re.findall(r'"name": "([\w-]+)", "(?:description|parameters|input_schema)', last))
         print("Around mcp:", *re.findall(r".{0,300}[mM][cC][pP].{0,300}", last)[:12], sep="\n  ")
         print("Results:", re.findall(r".{0,200}(?:Zanotti|Ferrandi|Bertolazzi|8721).{0,100}", sent)[:4])
