@@ -5,8 +5,8 @@ import json
 import re
 
 from . import Format, Received, Tools
-from ..check import COMMON_KEYS, Blocked, Protocol, has_structured
-from ..collect import Collector, canon, named_secrets, note_numbers
+from ..check import COMMON_KEYS, Blocked, Protocol
+from ..collect import Collector, canon, note_numbers
 from ..engine import Engine
 from ..files import to_text
 from ..gmail import contacts
@@ -27,8 +27,6 @@ PROTOCOL = Protocol(
                   "compaction", "advisor_tool_result", "tool_removal", "fallback"},
     # Client name and version: the API only recognises them unchanged. Only such pairs, or any text could hide behind the first word.
     fixed_text=re.compile(r"x-anthropic-billing-header:(?: ?\w{1,40}=[\w.:/-]{0,100}(?:;|$))+", re.A))
-# In the description of a tool these hold code.
-_CODE = {"type", "name", "required", "$schema", "$ref", "$id", "format", "pattern", "ttl"}
 
 
 class _Collector(Collector):
@@ -99,21 +97,6 @@ class _Collector(Collector):
         elif kind not in PROTOCOL.sealed_types:
             name = kind if isinstance(kind, str) and re.fullmatch(r"[a-z_]{1,40}", kind) else "(unreadable name)"  # this text is logged
             raise Blocked(f"unknown content type {name}")
-
-    def schema(self, node, name: str = "") -> None:
-        """Names and types are code. Descriptions, defaults and everything else a programmer can write are text."""
-        for key, value in list(node.items() if isinstance(node, dict) else enumerate(node)):
-            field = key if isinstance(node, dict) else name
-            if field in ("default", "const", "example", "examples", "enum"):
-                self.secrets += named_secrets(name, value)
-            if isinstance(value, str):
-                if field not in _CODE or field == "pattern" and has_structured(value):
-                    self.text(node, key, False)
-            elif field in ("enum", "examples", "input_examples", "example", "default") and isinstance(value, (dict, list)):
-                self.note_secrets(value)
-                self.strings(value, False)
-            elif isinstance(value, (dict, list)):
-                self.schema(value, str(field))
 
 
 def _results(messages: list, tools: Tools) -> list[tuple[str | None, dict]]:

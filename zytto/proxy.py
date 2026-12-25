@@ -26,6 +26,7 @@ from .scan import Refused
 
 HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade",
        "proxy-authorization", "proxy-connection", "accept-encoding", "content-encoding", "expect"}
+KEY_HEADER = "x-zytto-key"  # for a client that can only be told the address in its arguments, which every user of the computer can read
 STARTED = web.RequestKey("started", bool)
 
 
@@ -103,11 +104,15 @@ class Proxy:
                 f.write(json.dumps({"time": time.strftime("%F %T"), **fields}) + "\n")
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
-        if not secrets.compare_digest(request.match_info["secret"].encode(), self.secret.encode()):
-            self.log(blocked="wrong address")
-            return web.Response(status=404)
+        secret = request.match_info["secret"]
+        if secret == "header":
+            secret = request.headers.get(KEY_HEADER, "")
         path = "/" + request.match_info["path"]
         route = self.adapter.route(request.method, path)
+        unlocked = secret == "open" and route and route.open and not route.format and request.method == "GET"
+        if not unlocked and not secrets.compare_digest(secret.encode("utf-8", "replace"), self.secret.encode()):
+            self.log(blocked="wrong address")
+            return web.Response(status=404)
         if not route:
             self.log(path=path if re.fullmatch(r"/v1[a-z]{0,8}[/:][A-Za-z_]{1,60}", path) else "(other)", blocked="unknown endpoint")
             return self.refuse(f"{request.method} {path} is not supported", 404)
@@ -127,7 +132,7 @@ class Proxy:
         headers["Accept-Encoding"] = "identity"
         params = {k: v for k, v in request.query.items() if k in self.adapter.query and re.fullmatch(self.adapter.query[k], v)}
         try:
-            async with self.http.request(request.method, route.url, params=params, headers=headers, data=payload, allow_redirects=False) as up:
+            async with self.http.request(request.method, self.adapter.address(route, headers), params=params, headers=headers, data=payload, allow_redirects=False) as up:
                 self.record_status(target, f"{request.method} {path}", f"HTTP {up.status}")
                 self.log(path=route.name, status=up.status, format=up.content_type)
                 if 300 <= up.status < 400:  # the client would follow it without this proxy

@@ -9,7 +9,7 @@
 
 ### Your AI doesn't need to know who John Smith is
 
-Zytto masks private data on your computer before Claude Code and Antigravity CLI send it.<br>
+Zytto masks private data on your computer before Claude Code, Antigravity CLI and Codex CLI send it.<br>
 The AI works with placeholders. You see the real values.
 
 [![PyPI](https://img.shields.io/pypi/v/zytto?style=flat-square&labelColor=1b2240&color=22a5c4&label=pypi)](https://pypi.org/project/zytto/)
@@ -34,7 +34,7 @@ The AI works with placeholders. You see the real values.
 
 ## Install
 
-You need [Claude Code](https://code.claude.com/docs) or [Antigravity CLI](https://antigravity.google/docs/cli/overview), signed in, and about 3 GB of disk and memory. It runs on Linux (x86_64, aarch64), macOS 14 or newer on Apple silicon, and Windows (x64, ARM64).
+You need [Claude Code](https://code.claude.com/docs), [Antigravity CLI](https://antigravity.google/docs/cli/overview) or [Codex CLI](https://github.com/openai/codex), signed in, and about 3 GB of disk and memory. It runs on Linux (x86_64, aarch64), macOS 14 or newer on Apple silicon, and Windows (x64, ARM64).
 
 **Linux and macOS**
 
@@ -64,14 +64,16 @@ Put `zytto` in front of the command you already use:
 ```sh
 zytto claude                      # Claude Code
 zytto agy                         # Antigravity CLI
+zytto codex                       # Codex CLI (experimental)
 ```
 
-That's it. If a value is doubtful, a window asks you first. The options of Claude Code and agy still work:
+That's it. If a value is doubtful, a window asks you first. The options of the client still work:
 
 ```sh
 zytto claude --continue
 zytto claude "Write a reminder to every customer in customers.csv who is 30 days late"
 zytto agy -p "Why does the import of customers.csv fail?"
+zytto codex exec "Sort customers.csv by city"
 ```
 
 **Documents.** First pick what to hide in a folder, then start:
@@ -107,9 +109,11 @@ zytto claude --zytto-log
 zytto clear                       # --yes doesn't ask
 ```
 
-Close your sessions before. The models stay, and so does the history that Claude Code and agy keep themselves, which can hold real values.
+Close your sessions before. The models stay, and so does the history that the clients keep themselves, which can hold real values.
 
-Both clients work as usual, except for [a few features](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
+**Codex is new and experimental**: it is tested with the real Codex and an invented provider, not yet with OpenAI's servers. Start with invented data, and [tell us](https://github.com/webinadvance/zytto/issues) what breaks.
+
+All clients work as usual, except for [a few features](https://github.com/webinadvance/zytto/blob/main/GUIDE.md#what-changes-in-a-session) that would bypass the masking.
 
 ## How it works
 
@@ -159,7 +163,7 @@ Does the AI need to see the picture, such as a design or a chart? `zytto claude 
 
 ## Options
 
-They work with `zytto claude` and `zytto agy`, before or after the options of the client.
+They work with `zytto claude`, `zytto agy` and `zytto codex`, before or after the options of the client.
 
 | Option | What it does |
 |---|---|

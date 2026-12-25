@@ -50,7 +50,7 @@ Adapters and formats can't send anything themselves. The proxy refuses addresses
 - **Changes to masking** need a test for both directions: what is sent out, and what is restored on the computer. Also run `uv run python -m bench.requests`, and `uv run --group bench python -m bench.report`, which updates the published results.
 - **Changes to streaming** need tests with split and repeated chunks.
 - Tests must not need a paid account or a real provider.
-- Claude Code and Antigravity CLI must mask, ask and restore in the same way. `tests/test_connectors.py` checks this.
+- Claude Code, Antigravity CLI and Codex CLI must mask, ask and restore in the same way. `tests/test_connectors.py` checks this.
 - Update the README or the guide if what the user sees changes.
 
 The PDF and image examples are made by `bench/make_pdfs.py`. Change the script, not the files.

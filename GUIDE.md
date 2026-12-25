@@ -1,12 +1,12 @@
 # Usage and privacy guide
 
-Local pseudonymization for Claude Code and agy on Linux, macOS and Windows. A local proxy replaces sensitive text with stable placeholders before forwarding supported model requests. It restores values in replies and selected local tool arguments.
+Local pseudonymization for Claude Code, agy and Codex on Linux, macOS and Windows. A local proxy replaces sensitive text with stable placeholders before forwarding supported model requests. It restores values in replies and selected local tool arguments.
 
 **Beta.** The CLI still uses a remote model. Detection can miss data or mask too much. Only requests routed through the proxy are checked. Start with synthetic data, especially after updating a client.
 
 ## Install
 
-Use Linux on x86_64 or aarch64, macOS 14 or newer on Apple silicon, or Windows on x64 or ARM64, with an authenticated Claude Code or agy CLI. The [README](README.md#install) has one install command for each system. It installs [uv](https://docs.astral.sh/uv/) if needed, then the program, then runs `zytto setup`.
+Use Linux on x86_64 or aarch64, macOS 14 or newer on Apple silicon, or Windows on x64 or ARM64, with an authenticated Claude Code, agy or Codex CLI. The [README](README.md#install) has one install command for each system. It installs [uv](https://docs.astral.sh/uv/) if needed, then the program, then runs `zytto setup`.
 
 Interactive review opens a window, so it needs a graphical session and does not work over SSH. Linux needs one of Kitty, Alacritty, foot or xterm, and less for the preview. macOS opens Terminal. Windows opens a console window. Inside WSL, follow the Linux steps.
 
@@ -50,6 +50,7 @@ Up to 0.3.0b2 this program was called `ai-cli-anonymizer` and its command was `a
 ```sh
 zytto claude
 zytto agy
+zytto codex
 zytto claude --zytto-strict --zytto-preview
 zytto scan ./documents
 zytto forget
@@ -59,7 +60,7 @@ zytto forget
 - `--zytto-strict` adds date, partial name and location masking with review. `--zytto-preview` opens the final JSON for each model request, including token counts. Press q to exit the pager, then type SEND to approve.
 - `--zytto-scan=FOLDER` reviews files before starting. Use `zytto scan --all FOLDER` to revisit decisions. It reads `.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.html`, `.xml`, `.yaml`, `.log`, `.eml`, `.docx`, `.odt`, PDFs and common images, up to 100 MB each and 100 pages for a PDF. Office files with pictures or embedded objects and emails with attachments cannot be checked this way, and `--zytto-scan` does not start a session while a file of these kinds cannot be read. Other kinds in the folder, such as `.xlsx`, are listed as not checked and do not stop the session, unless there is nothing else to check. It **skips hidden files and folders such as `.env` without a word**. Source code is not scanned in advance, only when the client reads it. OCR and text extraction can omit content.
 - `zytto forget` removes one exact choice. `zytto forget --all` resets decisions. Both reset scan history. Restart active sessions to reload choices.
-- `zytto clear` deletes everything Zytto has saved: the key of the placeholders, saved choices, scan history, the detection cache, all logs and temporary files left by a crash. It lists them and asks first, `--yes` skips the question. It refuses while a session or scan of this version is running, so close sessions of older versions yourself. The models stay. The next session makes a new key, so the same value gets another placeholder, and a placeholder left in a file can no longer be matched to its value. It cannot be undone. It does not touch the history that Claude Code and agy keep themselves, which can hold real values, or backups.
+- `zytto clear` deletes everything Zytto has saved: the key of the placeholders, saved choices, scan history, the detection cache, all logs and temporary files left by a crash. It lists them and asks first, `--yes` skips the question. It refuses while a session or scan of this version is running, so close sessions of older versions yourself. The models stay. The next session makes a new key, so the same value gets another placeholder, and a placeholder left in a file can no longer be matched to its value. It cannot be undone. It does not touch the history that the clients keep themselves, which can hold real values, or backups.
 - Claude's `--zytto-images` sends unchecked originals. It cannot be combined with strict mode or desktop typing.
 
 ## What changes in a session
@@ -69,7 +70,9 @@ The interface, login, commands and most options stay the same. Features that wou
 - Claude: claude.ai connectors, Claude in Chrome, cloud and remote sessions, cloud reviews, remote agents (they run locally instead), background sessions, tools that upload files or start remote work, and `--settings`.
 - agy: the shared server, the web hub, remote sessions and agents, and Remote Control. Direct web access, telemetry and updates are blocked through the standard proxy variables, which a program can ignore. Run `agy login` and `agy update` without `zytto`.
 - agy works with a Google account or a [Gemini API key](https://antigravity.google/docs/cli/install). Google Cloud credentials (ADC) and custom gateways are refused.
-- Both: starting another cloud assistant from inside the session. Claude blocks the common ones. agy is only told not to.
+- Codex (experimental): apps, plugins, web search, image generation, Codex Cloud, remote sessions, the shared background server, telemetry, `--oss` and `--profile`. Settings that choose the provider cannot be changed with `-c`. Run `codex login`, `codex mcp` and `codex update` without `zytto`.
+- Codex works with a ChatGPT account or an OpenAI API key. Custom gateways are refused. Its newest models normally write one program for all their tools. Zytto asks for ordinary tools instead, because in such a program it could not tell which value goes where. If a model sends one anyway, it gets no real values.
+- All: starting another cloud assistant from inside the session. Claude blocks the common ones. agy and Codex are only told not to.
 
 Titles of open windows are hidden when computer use or `hyprctl` lists them, because a title can be a private page. What a window shows is only checked like any other text.
 
@@ -79,17 +82,19 @@ Placeholders can still appear in Claude's visible thinking, in commands that wou
 
 ## Inspect requests
 
-Run `zytto watch` in one terminal and `zytto claude --zytto-log` or `zytto agy --zytto-log` in another. The watcher shows complete logged model JSON, including repeated history. Green marks known placeholders, red marks secrets, purple marks examples or unknown tags and cyan marks attachment notices. Outgoing means attempted. HTTP status indicates a response. Headers, query strings, account bodies and traffic outside the proxy are excluded. Reply previews are partial.
+Run `zytto watch` in one terminal and `zytto claude --zytto-log` or `zytto agy --zytto-log` (or `codex`) in another. The watcher shows complete logged model JSON, including repeated history. Green marks known placeholders, red marks secrets, purple marks examples or unknown tags and cyan marks attachment notices. Outgoing means attempted. HTTP status indicates a response. Headers, query strings, account bodies and traffic outside the proxy are excluded. Reply previews are partial.
 
 Each session with `--zytto-log` first deletes the logs of earlier sessions that have ended. Copy a log elsewhere if you want to keep it. The newest session is replayed by default. Use `--history` for all that are still there. **`zytto watch --clear` deletes the logs of all sessions**, including active ones, and the short diagnostic logs, which are otherwise kept. The logs of 0.3.0b5 and older also stay until you do this. Request and reply logs are plaintext. Avoid logging sensitive sessions.
 
 The proxy connects directly to the provider. HTTP proxy variables are ignored and custom gateways are refused.
 
-During agy sessions the proxy variables block direct web access, so most MCP servers and commands that need the network fail. This is not a firewall: a program that ignores these variables can still connect. Servers started with npx or uvx can delay the first request by a minute.
+During agy sessions the proxy variables block direct web access, so most MCP servers and commands that need the network fail. This is not a firewall: a program that ignores these variables can still connect. Servers started with npx or uvx can delay the first request by a minute. In Codex sessions only Codex itself is cut off like this, with the MCP servers it reaches over the network. Its commands keep your network, but one that uses the network gets no real values.
+
+Codex starts with long instructions. Checking them can take up to half a minute in the first session. After that they come from the cache.
 
 While a review window or a PDF is open, its text is in a private temporary file. Linux keeps it in memory if `/dev/shm` exists. Otherwise, and on macOS and Windows, it is on disk until the window closes or the file is read.
 
-On Windows the PowerShell tool is checked like Bash. If a command is too intricate to insert a value safely, the placeholder stays in it. If npm installed Claude Code, the launcher starts its claude.exe directly.
+On Windows the PowerShell tool is checked like Bash. If a command is too intricate to insert a value safely, the placeholder stays in it. If npm installed Claude Code or Codex, the launcher starts its claude.exe or codex.exe directly.
 
 Shell commands receive real non-secret values unless they look like network use. Those get only user names, which paths need. That check knows common tools only, so read commands before you approve them.
 
@@ -208,7 +213,7 @@ uv run python -m bench.offline
 
 The unit tests also need Poppler and Tesseract, which `zytto setup --documents` can install.
 
-`bench.offline` runs the installed Claude Code (`claude`) or Antigravity CLI (`agy`, `agy-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ZYTTO_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models, `bench.offline` and `bench.report` for releases and on request.
+`bench.offline` runs the installed Claude Code (`claude`), Antigravity CLI (`agy`, `agy-key`) or Codex CLI (`codex`, `codex-key`) against an invented provider on your computer, without an account or cost. Add `--review` to include the review windows. With `ZYTTO_TEST_WINDOW=1` the unit suite also opens the real review window and types into it, which needs sudo on Linux and macOS. CI runs the unit suite on all systems. The Models workflow runs the real models, `bench.offline` and `bench.report` for releases and on request.
 
 Every push to `main` that passes the tests becomes a release on GitHub and PyPI, so `zytto update` finds it. `.github/next_version.py` counts the number up from the last tag. To begin another series, such as 0.4, write its first version in `pyproject.toml`. If GitHub had no computer for a test, run the failed job again and the release follows.
 

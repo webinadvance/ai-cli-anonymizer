@@ -1,8 +1,9 @@
 """zytto claude [options] [claude arguments]
 zytto agy [options] [agy arguments]
-For the options of the client itself: claude --help, agy --help
+zytto codex [options] [codex arguments]
+For the options of the client itself: claude --help, agy --help, codex --help
 
-Runs one session of Claude Code or Antigravity CLI through the local proxy. Doubtful values are shown to you before they are sent.
+Runs one session of Claude Code, Antigravity CLI or Codex CLI through the local proxy. Doubtful values are shown to you before they are sent.
   --no-review      mask automatically, without questions about doubtful values
   --zytto-strict   also mask dates, locations, institutions and partial names in prompts and documents;
                    not with --no-review or --zytto-images
@@ -239,7 +240,7 @@ def main() -> int:
     if name in COMMANDS:
         return COMMANDS[name](rest)
     if name not in adapters.names():
-        raise SystemExit(f"[zytto] {name} is not supported yet, only {' and '.join(adapters.names())}")
+        raise SystemExit(f"[zytto] {name} is not supported yet, only {', '.join(adapters.names())}")
     adapter = adapters.load(name)
     if remote := [a for a in rest if a.split("=")[0] in REMOTE_FLAGS]:
         raise SystemExit(f"[zytto] {remote[0]} runs outside this computer, so it cannot be anonymized")

@@ -7,6 +7,10 @@ def anonymize_request(body, engine, allow_images=False):
     return body
 
 
+def codex_request(body, engine):
+    return adapters.load("codex").format.anonymize(body, engine)
+
+
 def agy_request(body, engine):
     return adapters.load("agy").format.anonymize(body, engine)
 

@@ -1,14 +1,14 @@
 [project]
 name = "zytto"
 version = "0.3.0b7"
-description = "Masks private data on your computer before Claude Code or Antigravity CLI sends it to the AI, on Linux, macOS and Windows"
+description = "Masks private data on your computer before Claude Code, Antigravity CLI or Codex CLI sends it to the AI, on Linux, macOS and Windows"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 classifiers = ["Operating System :: POSIX :: Linux", "Operating System :: MacOS", "Operating System :: Microsoft :: Windows", "Development Status :: 4 - Beta",
                "Programming Language :: Python :: 3.12", "Environment :: Console", "Topic :: Security"]
-keywords = ["privacy", "pii", "pseudonymization", "masking", "claude-code", "antigravity", "proxy"]
+keywords = ["privacy", "pii", "pseudonymization", "masking", "claude-code", "antigravity", "codex", "proxy"]
 # Exact versions: installing as a tool does not use uv.lock, and other versions could detect differently.
 dependencies = [
     "gliner2[local]==2.2.0",

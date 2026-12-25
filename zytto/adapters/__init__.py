@@ -34,6 +34,7 @@ class Route:
     url: str  # where it goes, without the query
     format: Format | None = None  # it carries a conversation in this format: masked on the way out, restored on the way back
     check: Callable[[dict], None] | None = None  # for the others: raises Blocked if the body is not harmless. Without it no body is sent
+    open: bool = False  # the client has no way to show the key of this session here. It gets nothing but the answer to its own sign-in
     diagnose: Callable[[dict], dict] | None = None  # counts and yes/no facts of the reply for the diagnostic log
 
 
@@ -64,6 +65,10 @@ class Adapter(ABC):
     @abstractmethod
     def route(self, method: str, path: str) -> Route | None:
         """Where a call goes. None refuses it."""
+
+    def address(self, route: Route, headers: dict[str, str]) -> str:
+        """The address of the provider for this call. Another one than route.url only if the kind of account decides, which the headers tell."""
+        return route.url
 
     @final
     def harmless(self, route: Route, body: dict, engine: Engine) -> None:

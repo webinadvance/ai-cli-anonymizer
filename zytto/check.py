@@ -48,6 +48,7 @@ class Protocol:
     ids: Set[tuple[str, str]] = frozenset()  # (type of the block or name of the field, key) of names that pair a tool call with its result
     sealed_keys: Set[str] = frozenset()  # made by the provider and signed or encrypted: they go back untouched
     sealed_types: Set[str] = frozenset()  # the same for whole blocks
+    conversation: Set[str] = frozenset()  # fields at the top that hold the messages, although "input" is the data of a tool everywhere else
     fixed_text: re.Pattern | None = None  # a text of the client that the provider only accepts unchanged
 
 
@@ -111,6 +112,8 @@ def _fields(body: dict, protocol: Protocol, notes: Set[str], attachments: bool) 
     for key, value in body.items():
         if key in protocol.settings:
             walk(value, key, setting=True)
+        elif key in protocol.conversation:
+            walk(value, f"body.{key}")
         else:
             walk({key: value}, "body", schema=key in protocol.schemas)
     return texts, numbers

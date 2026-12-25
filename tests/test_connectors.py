@@ -1,11 +1,12 @@
-"""Claude Code and Antigravity CLI must get the same anonymizer. Only the message format may differ."""
+"""Claude Code, Antigravity CLI and Codex CLI must get the same anonymizer. Only the message format may differ."""
+import json
 import re
 import unittest
 from pathlib import Path
 
-from bench.through import agy_request, anonymize_request
+from bench.through import agy_request, anonymize_request, codex_request
 from zytto import WINDOWS, adapters, formats, restore
-from zytto.adapters import agy
+from zytto.adapters import agy, codex
 from zytto.engine import Engine
 from zytto.spans import Span
 from bench import corpus
@@ -61,7 +62,18 @@ def through_agy(text, place, engine):
     return read()
 
 
-THROUGH = {"claude": through_claude, "agy": through_agy}
+def through_codex(text, place, engine):
+    prompt = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text if place == "prompt" else "hello"}]}
+    tool = {"type": "function", "name": "exec_command", "description": text if place == "tool description" else "Runs", "parameters": {"type": "object"}}
+    call = {"type": "function_call", "name": "write_file", "call_id": "c1", "arguments": json.dumps({"content": text if place == "tool call" else "x"})}
+    result = {"type": "function_call_output", "call_id": "c1", "output": text if place == "tool result" else "ok"}
+    body = {"model": "gpt", "instructions": text if place == "system" else "Be brief", "input": [prompt, *([call, result] if place in ("tool call", "tool result") else [])], "tools": [tool]}
+    codex_request(body, engine)
+    return {"prompt": prompt["content"][0]["text"], "system": body["instructions"], "tool description": tool["description"],
+            "tool call": json.loads(call["arguments"])["content"], "tool result": result["output"]}[place]
+
+
+THROUGH = {"claude": through_claude, "agy": through_agy, "codex": through_codex}
 
 
 class ConnectorTests(unittest.TestCase):
@@ -80,7 +92,7 @@ class ConnectorTests(unittest.TestCase):
                     if place != "tool description":  # written by programmers, so only the rules look there
                         self.assertNotIn("Elena Bertolazzi", sent[0])
 
-    def test_both_ask_about_the_same_values(self):
+    def test_all_ask_about_the_same_values(self):
         text, asked = "Falegnameria Zanotti has a new address, says Elena Bertolazzi", []
         for through in THROUGH.values():
             engine = Engine([Names()], b"k" * 32)
@@ -99,6 +111,10 @@ class ConnectorTests(unittest.TestCase):
                 put = lambda args: {k: v.replace("TAG", tag) for k, v in args.items()}
                 self.assertEqual([*restore.restore_input(engine, claude_tool, put(claude_args)).values()],
                                  [*agy.ADAPTER.format.tools.restore(engine, agy_tool, put(agy_args)).values()])
+                codex_tool, key = {"Write": ("apply_patch", "input"), SHELL: ("exec_command", "cmd")}.get(claude_tool, ("new_tool", "text"))
+                args = {key: tag if key != "cmd" else put(claude_args)["command"]}
+                shown = [*codex.ADAPTER.format.tools.restore(engine, codex_tool, args).values()]
+                self.assertEqual([*restore.restore_input(engine, claude_tool, put(claude_args)).values()], shown)
 
     def test_the_numbers_of_the_cli_are_not_card_numbers(self):
         from zytto import rules

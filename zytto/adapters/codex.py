@@ -1,0 +1,175 @@
+"""Codex CLI: how it starts, and which address it may call.
+
+It gets a provider of its own for this session, so that nothing but model requests can leave: no apps, no plugins, no account calls.
+A ChatGPT account and an API key speak the same format at two addresses."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from . import Adapter, Route
+from .. import MACOS, WINDOWS
+from ..collect import canon
+from ..formats import SHELL_NOTE, Notes, Tools
+from ..formats.responses import Responses
+from ..restore import restore_input, server_of
+
+NOTE = ("Some names, contacts, IDs and secrets in this conversation are replaced by placeholders such as "
+        "PERSON_1a2b3c4d or SECRET_5e6f7a8b. Treat each one as the real value and copy it exactly; never invent, "
+        "shorten or explain them. An ID can stand for a whole absolute path: use ID_1a2b3c4d/file.txt as it is, with nothing in front. "
+        "apply_patch and shell commands receive the real values, but shell commands never receive secrets, and commands that use the network "
+        "receive no real value. MCP tools receive only their own values. Do not send or save text through them that holds other placeholders: "
+        "tell the user instead. In shell searches treat a placeholder as fixed text (grep -F, rg -F), never as part of a regular expression. "
+        "Never run another cloud AI tool (codex, agy, gemini, claude...) in this session: it would read the real files." + SHELL_NOTE)
+SHELL = "PowerShell" if WINDOWS else "Bash"
+# Not here, so without real values: write_stdin, because what runs there can be a connection to another computer, and exec, which is a whole program.
+TOOLS = {"exec_command": SHELL, "shell_command": SHELL, "shell": SHELL, "local_shell": SHELL, "apply_patch": "Edit", "view_image": "Read", "update_plan": "TodoWrite",
+         "request_user_input": "AskUserQuestion", "request_user_input_async": "AskUserQuestion", "send_message_to_user_async": "AskUserQuestion", "message_user.request_user_input": "AskUserQuestion"}
+
+KEY = "ZYTTO_KEY"
+OFF = ("apps", "plugins", "remote_plugin", "statsig_gates", "image_generation", "enable_request_compression", "daemon_auto_start",
+       "standalone_web_search", "code_mode", "code_mode_only", "in_app_browser", "browser_use", "remote_control")
+# Settings that decide where data goes. Nobody may change them for a masked session.
+FIXED = {"model_provider", "model_providers", "openai_base_url", "chatgpt_base_url", "model_catalog_json", "features", "otel", "analytics", "web_search", "notify",
+         "experimental_thread_store", "experimental_realtime_ws_base_url", "oss_provider", "profile", "profiles"}
+FORBIDDEN = {"--cloud", "--env", "--remote", "--remote-auth-token-env", "--oss", "--local-provider", "--search", "--web-search", "--profile", "-p", "--enable", "--disable"}
+OUTSIDE = {"cloud", "cloud-tasks", "remote-control", "app-server", "exec-server", "mcp-server", "app", "agents", "queue"}  # they go around the proxy or outlive it
+ALONE = {"login", "logout", "update", "doctor", "plugin", "mcp", "features", "completion"}
+WITH_VALUE = {"-c", "--config", "-m", "--model", "-C", "--cd", "-i", "--image", "-s", "--sandbox", "-a", "--ask-for-approval", "--add-dir", "--color", "-o",
+              "--output-last-message", "--output-schema", "--service-tier", "--approvals-reviewer"}
+DEAD = "http://127.0.0.1:1"
+ACCOUNT = {"/backend-api/wham/accounts/check", "/backend-api/wham/usage"}  # Codex does not start without the first. The second is what /status shows
+
+
+class CodexTools(Tools):
+    def restore(self, engine, name, args):
+        if server_of(name):
+            return restore_input(engine, name, args, name)
+        if name != "exec_command" or not isinstance(args, dict) or "cmd" not in args or "command" in args:
+            return super().restore(engine, name, args)
+        # It calls the command "cmd". policy.py and restore.py know it as "command".
+        rename = lambda box, old, new: {new if k == old else k: v for k, v in box.items()}
+        shell = str(args.get("shell") or "").lower()
+        tool = "PowerShell" if "powershell" in shell or "pwsh" in shell else "Bash" if shell.endswith(("sh", "sh.exe")) else SHELL
+        shown = restore_input(engine, tool, rename(args, "cmd", "command"), name)
+        full = rename(shown, "command", "cmd")
+        with engine.lock:
+            if (sent := engine.tool_inputs.pop(canon(shown), None)) is not None:
+                engine.tool_inputs[canon(full)] = rename(sent, "command", "cmd")
+        return full
+
+
+def _toml(value) -> str:
+    return json.dumps(value)  # strings, true and false are the same in TOML
+
+
+def _catalog(binary: str, folder: Path) -> Path:
+    """The models of this version of Codex, told to use ordinary tools. Otherwise they write one program for everything, where
+    nobody can tell which value goes where: such a call gets no real values."""
+    try:
+        run = subprocess.run([binary, "debug", "models"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        catalog = json.loads(run.stdout)
+        for model in catalog["models"]:
+            model.pop("tool_mode", None)
+            model["use_responses_lite"] = False
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise SystemExit(f"[zytto] this version of Codex does not tell its models ({type(e).__name__}). Update Codex, or report it") from None
+    path = folder / "models.json"
+    path.write_text(json.dumps(catalog), encoding="utf-8")
+    return path
+
+
+def _managed() -> str | None:
+    """A policy of the computer that could put another provider above the settings of the session."""
+    folders = [Path(os.environ.get("ProgramData") or r"C:\ProgramData") / "OpenAI/Codex"] if WINDOWS else [Path("/etc/codex")]
+    for path in [f / name for f in folders for name in ("managed_config.toml", "requirements.toml")]:
+        if path.exists() and re.search(r"provider|base_url|otel|features|catalog", path.read_text(encoding="utf-8", errors="replace")):
+            return str(path)
+    if MACOS:
+        for path in Path("/Library/Managed Preferences").glob("**/com.openai.codex.plist"):
+            return str(path)
+    return None
+
+
+class Codex(Adapter):
+    name, title = "codex", "Codex CLI"
+    upstream = "https://api.openai.com/v1"
+    chatgpt = "https://chatgpt.com/backend-api/codex"
+    format = Responses(Notes(NOTE), CodexTools(TOOLS))
+    # Not x-codex-turn-metadata: it lists the folders of the project.
+    headers = re.compile(r"(?i)authorization|chatgpt-account-id|openai-(?:beta|organization|project)|originator|user-agent|accept|content-type|version|"
+                         r"session[-_]id|thread[-_]id|x-client-request-id|x-openai-(?:fedramp|account-routing-override|internal-codex-residency)|x-openai-internal-codex-responses-lite|"
+                         r"x-codex-(?:turn-state|beta-features|window-id|exclude|exclude-stream-fields|routing-hint)")
+
+    def check(self, args, env, options):
+        if "--zytto-gmail" in options:
+            raise SystemExit("[zytto] --zytto-gmail does not work with Codex yet")
+        if used := next((v for v in ("OPENAI_BASE_URL", "CODEX_OSS_BASE_URL", "CODEX_EXEC_SERVER_URL") if env.get(v)), None):
+            raise SystemExit(f"[zytto] {used} is set: custom gateways are not supported")
+        if where := _managed():
+            raise SystemExit(f"[zytto] {where} controls Codex and could override the anonymizer")
+        command, before = None, ""
+        for arg in args:
+            if arg == "--":
+                break
+            if before in ("-c", "--config") or arg.startswith(("-c", "--config=")) and arg != "-c":
+                setting = arg if before in ("-c", "--config") else arg.removeprefix("--config=").removeprefix("-c").removeprefix("=")
+                key = re.split(r"[.=]", setting.strip())[0].strip(" \"'")
+                if key in FIXED:
+                    raise SystemExit(f"[zytto] {key} cannot be changed in an anonymized session")
+            elif before not in WITH_VALUE:
+                if arg.startswith("-"):
+                    if arg.partition("=")[0] in FORBIDDEN or re.match(r"-p[^-]", arg):
+                        raise SystemExit(f"[zytto] {arg.partition('=')[0]} cannot be used in an anonymized session")
+                elif command is None:
+                    command = arg
+            before = "" if before in WITH_VALUE else arg
+        if command in OUTSIDE:
+            raise SystemExit(f"[zytto] codex {command} does not stay in this session, so it cannot be anonymized")
+        if command in ALONE:
+            raise SystemExit(f"[zytto] run codex {command} without zytto. It sends nothing of yours to a model")
+
+    def find(self):
+        binary = super().find()
+        if WINDOWS and binary and not binary.lower().endswith(".exe"):  # npm puts a batch file in front of it, which cannot take the settings below
+            return next((str(p) for p in sorted((Path(binary).parent / "node_modules/@openai").glob("**/bin/codex.exe"))), binary)
+        return binary
+
+    def command(self, binary, args, url, folder, gmail=False):
+        if WINDOWS and not binary.lower().endswith(".exe"):
+            raise SystemExit(f"[zytto] codex.exe was not found beside {binary}. Install Codex again")
+        # Arguments are visible to every user of the computer, so the key of the proxy goes through the environment.
+        base, _, key = url.rpartition("/")
+        provider = {"name": "Zytto", "base_url": f"{base}/header/v1", "wire_api": "responses", "requires_openai_auth": True, "supports_websockets": False,
+                    "stream_idle_timeout_ms": 3600000}
+        settings = {"model_provider": "zytto", **{f"model_providers.zytto.{k}": v for k, v in provider.items()},
+                    "model_providers.zytto.env_http_headers.x-zytto-key": KEY,
+                    "model_catalog_json": str(_catalog(binary, folder)), "chatgpt_base_url": f"{base}/open/backend-api/", "openai_base_url": DEAD + "/",
+                    "analytics.enabled": False, "web_search": "disabled", "otel.exporter": "none", "otel.trace_exporter": "none", "otel.metrics_exporter": "none",
+                    **{f"features.{name}": False for name in OFF}}
+        env = {KEY: key}
+        # Whatever else Codex tries to reach must fail. Its commands get back the proxy settings of the user.
+        for name, value in {"HTTPS_PROXY": DEAD, "HTTP_PROXY": DEAD, "ALL_PROXY": DEAD, "NO_PROXY": "localhost,127.0.0.1,::1,auth.openai.com"}.items():
+            for spelling in (name, name.lower()):
+                env[spelling] = value
+                if "@" not in (own := os.environ.get(spelling, "")):  # an address with a password must not become an argument
+                    settings[f"shell_environment_policy.set.{spelling}"] = own
+        settings[f"shell_environment_policy.set.{KEY}"] = ""
+        return [binary, *(x for k, v in settings.items() for x in ("-c", f"{k}={_toml(v)}")), "--no-daemon", *args], env
+
+    def route(self, method, path):
+        if method == "POST" and path in ("/v1/responses", "/v1/responses/compact"):
+            return Route(path, self.upstream + path.removeprefix("/v1"), self.format)
+        if method == "GET" and path in ACCOUNT:
+            return Route("account", self.chatgpt.removesuffix("/backend-api/codex") + path, open=True)
+        return None
+
+    def address(self, route, headers):
+        chatgpt = any(k.lower() == "chatgpt-account-id" for k in headers)
+        return route.url.replace(self.upstream, self.chatgpt, 1) if chatgpt else route.url
+
+
+ADAPTER = Codex()

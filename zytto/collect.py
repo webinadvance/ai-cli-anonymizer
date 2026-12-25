@@ -9,7 +9,7 @@ import re
 
 from . import rules
 from .approve import WINDOW_KEYS
-from .check import PLAIN, Blocked, Protocol, code_word, leaks, mask_leaks
+from .check import PLAIN, Blocked, Protocol, code_word, has_structured, leaks, mask_leaks
 from .engine import Engine
 from .paths import path_stems
 from .privacy import mask_typed
@@ -18,6 +18,8 @@ from .rules import SECRET_KEY, SHORT_CODE_KEY, number_label, secret_value
 # Short arguments of file tools, where the models have nothing to find.
 LIGHT_KEYS = {"file_path", "path", "notebook_path", "pattern", "glob", "type", "output_mode", "subagent_type"}
 _PLAIN_KEY = re.compile(r"[\w$.:/-]{0,64}")
+# In the description of a tool these hold code.
+_CODE = {"type", "name", "required", "$schema", "$ref", "$id", "format", "pattern", "ttl"}
 
 
 class Collector:
@@ -72,6 +74,21 @@ class Collector:
                 if isinstance(key, str) and SECRET_KEY.search(key) and secret_value(value, 4) and value.lower() not in rules.DUMMY:
                     self.secrets.append(value)
                 self.secrets += [value[s.start:s.end] for s in rules.detect(value) if s.label == "SECRET"]
+
+    def schema(self, node, name: str = "") -> None:
+        """Names and types are code. Descriptions, defaults and everything else a programmer can write are text."""
+        for key, value in list(node.items() if isinstance(node, dict) else enumerate(node)):
+            field = key if isinstance(node, dict) else name
+            if field in ("default", "const", "example", "examples", "enum"):
+                self.secrets += named_secrets(name, value)
+            if isinstance(value, str):
+                if field not in _CODE or field == "pattern" and has_structured(value):
+                    self.text(node, key, False)
+            elif field in ("enum", "examples", "input_examples", "example", "default") and isinstance(value, (dict, list)):
+                self.note_secrets(value)
+                self.strings(value, False)
+            elif isinstance(value, (dict, list)):
+                self.schema(value, str(field))
 
     def leaks(self, value) -> bool:
         return leaks(self.engine, value, self.protocol)

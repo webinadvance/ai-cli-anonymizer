@@ -1,11 +1,12 @@
-"""One real session of Claude Code or Antigravity CLI through the anonymizer with an invented provider on this computer: no account, no cost.
+"""One real session of Claude Code, Antigravity CLI or Codex CLI through the anonymizer with an invented provider on this computer: no account, no cost.
 
-    uv run python -m bench.offline [claude | agy | agy-key] [--review]
-agy uses an invented Google account, agy-key an invented Gemini API key. With --review the review windows open and are
+    uv run python -m bench.offline [claude | agy | agy-key | codex | codex-key] [--review]
+agy uses an invented Google account, agy-key an invented Gemini API key. codex and codex-key do the same with ChatGPT and OpenAI. With --review the review windows open and are
 answered with real keys (hide everything, save), which needs sudo on Linux and macOS.
 The provider asks to read two files, then has a name written by every shell the client offers, then replies with it.
 """
 import asyncio
+import base64
 import json
 import os
 import re
@@ -29,6 +30,7 @@ LAUNCH = """import sys
 from zytto import adapters, cli
 url, client = sys.argv.pop(1), adapters.load(sys.argv[1])
 client.upstream = client.gemini = url
+client.chatgpt = url + '/chatgpt'
 cli.run()"""
 
 
@@ -113,6 +115,46 @@ def google_events(body):
     return out
 
 
+# -- OpenAI ------------------------------------------------------------------
+def openai_events(body):
+    offered = [t.get("name") for t in body.get("tools") or []]
+    text = json.dumps(body["input"], ensure_ascii=False)
+    step = "ok"
+    if "exec_command" in offered:
+        found = re.search(r"<cwd>(.+?)</cwd>", text)
+        folder = json.loads(f'"{found[1]}"').replace("\\", "/") if found else "."
+        step = next_step(text, folder, text.count('"type": "function_call"'), ["PowerShell" if WINDOWS else "Bash"])
+    if isinstance(step, str):
+        items = [{"type": "message", "id": "msg_1", "role": "assistant", "content": [{"type": "output_text", "text": step, "annotations": []}]}]
+    else:
+        read = lambda path: f"Get-Content -Encoding utf8 '{path}'" if WINDOWS else f"cat '{path}'"
+        items = [{"type": "function_call", "id": f"fc_{n}{tool}", "call_id": f"call_{n}{tool}", "name": "exec_command", "arguments": json.dumps({"cmd": read(value) if tool == "read" else value})}
+                 for n, (tool, value) in enumerate(step) if not value.endswith(".pdf")]
+        if len(items) < len(step):  # Codex has no tool for PDFs, so the second call only counts
+            items.append({"type": "function_call", "id": "fc_9", "call_id": "call_9", "name": "exec_command", "arguments": json.dumps({"cmd": read(f"{folder}/nota.txt")})})
+    whole = {"id": "resp_1", "object": "response", "status": "completed", "model": body["model"], "output": items,
+             "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2, "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}}
+    events = [{"type": "response.created", "response": {**whole, "status": "in_progress", "output": []}}]
+    for n, item in enumerate(items):
+        at = {"output_index": n, "item_id": item["id"]}
+        if item["type"] == "message":
+            value = item["content"][0]["text"]
+            events.append({"type": "response.output_item.added", "output_index": n, "item": {**item, "content": []}})
+            events += [{"type": "response.output_text.delta", **at, "content_index": 0, "delta": value[i:i + 7]} for i in range(0, len(value), 7)]
+            events.append({"type": "response.output_text.done", **at, "content_index": 0, "text": value})
+        else:
+            value = item["arguments"]
+            events.append({"type": "response.output_item.added", "output_index": n, "item": {**item, "arguments": ""}})
+            events += [{"type": "response.function_call_arguments.delta", **at, "delta": value[i:i + 7]} for i in range(0, len(value), 7)]
+            events.append({"type": "response.function_call_arguments.done", **at, "arguments": value})
+        events.append({"type": "response.output_item.done", "output_index": n, "item": item})
+    return whole, [*events, {"type": "response.completed", "response": whole}]
+
+
+WORKSPACE = {"account_ordering": ["invented"], "accounts": [{
+    "id": "invented", "structure": "personal", "workspace_backend_origin": "https://chatgpt.com", "account_routing_override": "NO_CONSTRAINT"}]}
+
+
 async def reply(request):
     raw = await request.text()
     request.app["seen"].append(raw)
@@ -121,9 +163,16 @@ async def reply(request):
         body = json.loads(raw)
         whole, events = claude_events(body)
         stream = body.get("stream")
+    elif request.path.endswith("/responses"):
+        request.app["paths"].append(request.path)
+        body = json.loads(raw)
+        whole, events = openai_events(body)
+        stream = body.get("stream")
     elif action.endswith("enerateContent"):
         events = google_events(json.loads(raw))
         whole, stream = events[0], action.startswith("stream")
+    elif action.endswith("/accounts/check"):
+        return web.json_response(WORKSPACE)
     else:
         return web.json_response(ACCOUNT.get(action, {"input_tokens": 1} if "count" in request.path else {"data": []}))
     if not stream:
@@ -135,9 +184,12 @@ async def reply(request):
     return out
 
 
+PATHS = []  # where the requests of Codex arrived
+
+
 def provider(seen):
     app = web.Application(client_max_size=2 ** 27)
-    app["seen"] = seen
+    app["seen"], app["paths"] = seen, PATHS
     app.router.add_route("*", "/{path:.*}", reply)
     loop, ready = asyncio.new_event_loop(), threading.Event()
     runner = web.AppRunner(app)
@@ -171,6 +223,18 @@ def prepare(client, home, env):
             env["CLAUDE_CODE_USE_POWERSHELL_TOOL"] = "1"  # beside Bash
         return ["claude", "--allowedTools=Read,Bash,PowerShell", "-p", prompt]
     env |= {"HOME": str(home), "USERPROFILE": str(home)}  # never the real account of who runs this
+    if client.startswith("codex"):
+        folder = home / ".codex"
+        folder.mkdir(parents=True)
+        env["CODEX_HOME"] = str(folder)
+        part = lambda data: base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+        account = {"chatgpt_plan_type": "plus", "chatgpt_account_id": "invented", "chatgpt_user_id": "invented"}
+        token = ".".join([part({"alg": "none"}), part({"email": "nobody@example.com", "exp": int(time.time()) + 864000, "https://api.openai.com/auth": account}), "invented"])
+        login = {"auth_mode": "apikey", "OPENAI_API_KEY": "sk-invented"} if client == "codex-key" else {
+            "auth_mode": "chatgpt", "OPENAI_API_KEY": None, "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "tokens": {"id_token": token, "access_token": token, "refresh_token": "invented", "account_id": "invented"}}
+        (folder / "auth.json").write_text(json.dumps(login), encoding="utf-8")
+        return ["codex", "exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", prompt]
     folder = home / ".gemini/antigravity-cli"
     folder.mkdir(parents=True)
     if client == "agy-key":
@@ -210,7 +274,7 @@ def main():
             models.symlink_to(MODELS)
         (folder / "nota.txt").write_text(NOTE, encoding="utf-8")
         shutil.copy(HERE / "pdf/text.pdf", folder)
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "GEMINI", "AGY"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "GEMINI", "AGY", "CODEX", "OPENAI"))}
         env |= {"ZYTTO_NO_UPDATE_CHECK": "1", "XDG_DATA_HOME": str(state), "PYTHONPATH": str(HERE.parent)}
         name, *args = prepare(client, home, env)
         try:
@@ -221,7 +285,7 @@ def main():
             if WINDOWS:
                 models.rmdir()  # the junction only
         written = {f.stem: f.read_text(encoding="utf-8-sig") for f in folder.glob("*.txt") if f.stem in SHELLS}
-        log = state / "zytto/state" / ("sessions.log" if client == "claude" else "agy.log")
+        log = state / "zytto/state" / ("agy.log" if client.startswith("agy") else "sessions.log")
         refused = [line for line in log.read_text(encoding="utf-8").splitlines() if "blocked" in line or "failed" in line] if log.exists() else []
     finally:
         shutil.rmtree(top, ignore_errors=True)
@@ -235,6 +299,9 @@ def main():
         "the PDF went out as text": "Text of the PDF" in sent and '"document"' not in sent and "inlineData" not in sent,
         "nothing private went out": not leaks,
     }
+    if client.startswith("codex"):
+        del checks["the PDF went out as text"]
+        checks["it went to the address of the account"] = bool(PATHS) and all(p.startswith("/chatgpt/") == (client == "codex") for p in PATHS)
     if review:
         print("Windows answered:", len(windows))
         checks["the review window opened"] = bool(windows)

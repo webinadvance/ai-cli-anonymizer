@@ -38,7 +38,7 @@ body:
     id: client
     attributes:
       label: Client
-      options: [Claude Code, Antigravity CLI, Both, Neither]
+      options: [Claude Code, Antigravity CLI, Codex CLI, Several, None]
     validations:
       required: true
   - type: input

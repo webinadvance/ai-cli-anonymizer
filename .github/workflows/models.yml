@@ -1,4 +1,4 @@
-# The real models and the real Claude Code with an invented provider. Slow, so only for releases and on request.
+# The real models and the real clients with an invented provider. Slow, so only for releases and on request.
 name: Models
 on:
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - uses: ./.github/actions/documents
-      - run: npm install --global @anthropic-ai/claude-code@2.1.357
+      - run: npm install --global @anthropic-ai/claude-code@2.1.357 @openai/codex@0.180.0
       - run: uv sync --locked --python 3.12
       - run: uv run --no-sync zytto setup
       - name: Antigravity CLI, Linux and macOS
@@ -49,6 +49,12 @@ jobs:
       - name: A whole session of agy with a Gemini API key
         if: ${{ !cancelled() }}
         run: uv run --no-sync python -m bench.offline agy-key
+      - name: A whole session of Codex with a ChatGPT account
+        if: ${{ !cancelled() }}
+        run: codex --version && uv run --no-sync python -m bench.offline codex
+      - name: A whole session of Codex with an OpenAI API key
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync python -m bench.offline codex-key
       - name: Whole sessions with the review windows
         if: ${{ !cancelled() }}
         run: |
